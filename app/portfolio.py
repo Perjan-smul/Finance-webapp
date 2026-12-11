@@ -16,7 +16,7 @@ import pandas as pd
 from pydantic import BaseModel, Field
 from scipy.optimize import minimize
 
-from . import analytics, config, costs, valuation
+from . import analytics, config, costs, fundamentals, valuation
 from .universe import ASSET_CLASSES, load_universe
 
 
@@ -161,6 +161,7 @@ def optimize_weights(
     # + waardering (CAPE) + kosten
     mom_weight = 0.15 + 0.45 * s
     cape = valuation.cape_summary() if profile.use_valuation else None
+    stock_capes = fundamentals.stock_capes(prices) if profile.use_valuation and profile.allow_single_stocks else {}
     mu, why = np.zeros(n), {}
     for k, inst in enumerate(cands):
         tr = trends[inst.ticker]
@@ -176,7 +177,9 @@ def optimize_weights(
         # Kosten: lopende kosten (TER) + kopen/verkopen (valuta, spread) uitgesmeerd over de horizon
         cost_drag = -(costs.ter(inst) + costs.amortized_trading_cost(inst, profile.horizon_years))
         # Waardering: een hoge CAPE betekent lagere verwachte langetermijnrendementen
-        val_adj = valuation.valuation_adjustment(inst.region, prior, profile.horizon_years, cape) if inst.asset_class == "equity" else 0.0
+        # (markt-CAPE voor de regio + bij losse aandelen een lichte correctie op de eigen CAPE)
+        market_val, stock_val = valuation.instrument_adjustment(inst, prior, profile.horizon_years, cape, stock_capes)
+        val_adj = market_val + stock_val
         mu[k] = prior + mom_weight * mom * 0.15 + trend_adj + 0.03 * senti + stock_haircut + style_tilt + cost_drag + val_adj
         why[inst.ticker] = {
             "prior": prior,
@@ -187,6 +190,8 @@ def optimize_weights(
             "stijl_bijdrage": style_tilt,
             "kosten_bijdrage": cost_drag,
             "waardering_bijdrage": val_adj,
+            "waardering_aandeel_bijdrage": stock_val,
+            "cape_aandeel": (stock_capes.get(inst.ticker) or {}).get("cape"),
         }
 
     risk_aversion = 1.5 + 12 * (1 - s) ** 1.5

@@ -30,6 +30,7 @@ class Instrument:
     exchange: str
     type: str
     ter: float | None = None
+    cik: str | None = None  # SEC-registratienummer (jaarverslagen via EDGAR), alleen voor aandelen
 
     def to_dict(self) -> dict:
         return asdict(self)

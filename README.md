@@ -52,15 +52,23 @@ Het **defensieve advies** werkt op je ingelezen DEGIRO-portefeuille, of op het v
 
 ### Waardering: CAPE (Shiller-PE)
 
-De **CAPE-ratio** is de koers gedeeld door de gemiddelde, voor inflatie gecorrigeerde winst van de afgelopen 10 jaar. De app haalt de CAPE van de S&P 500 maandelijks op uit de dataset van Robert Shiller ([datasets/s-and-p-500](https://github.com/datasets/s-and-p-500)) en toont op het tabblad Markt:
+De **CAPE-ratio** is de koers gedeeld door de gemiddelde, voor inflatie gecorrigeerde winst van de afgelopen 10 jaar. De app **rekent de CAPE zelf uit**:
 
-- de huidige CAPE, het historische percentiel en de mediaan sinds 1950, plus een grafiek;
+- **S&P 500 (maandelijks)**: uit de ruwe reeksen koers, 12-maands winst per aandeel en Amerikaanse CPI uit de dataset van Robert Shiller ([datasets/s-and-p-500](https://github.com/datasets/s-and-p-500)). Koers en winsten worden omgerekend naar geld van nu; de CAPE van een maand is de reële koers gedeeld door het gemiddelde van de reële winst over de 120 maanden *daarvoor* (Shillers conventie). Ontbreekt de winst voor de recentste maanden nog, dan wordt gemiddeld over de beschikbare maanden (minimaal 100). Ter controle vergelijkt de app de uitkomst met Shillers gepubliceerde PE10: het verschil is hooguit ~0,02 over ruim 1700 maanden.
+- **S&P 500 (actueel)**: dezelfde 10-jaarswinst, maar met de laatste dagkoers van de index (^GSPC). Deze waarde gebruikt de app voor crashrisico en rendementen.
+- **Per aandeel**: uit de jaarverslagen bij de SEC (10-K/20-F, via de gratis XBRL-API van data.sec.gov): beurswaarde (koers × uitstaande aandelen) gedeeld door de gemiddelde inflatiegecorrigeerde nettowinst over de laatste 10 boekjaren. Met totalen in plaats van winst per aandeel, zodat aandelensplitsingen niet storen. USD-winsten worden gecorrigeerd met de Amerikaanse CPI, EUR-winsten met de HICP van de eurozone (Eurostat). Alleen bedrijven die bij de SEC rapporteren hebben een eigen CAPE (in het standaarduniversum: Apple, Microsoft, NVIDIA, Coca-Cola, J&J, P&G, ASML en Unilever). Voor andere bedrijven voeg je een `cik` toe in `universe.json` als ze bij de SEC rapporteren.
+
+Op het tabblad Markt staan:
+
+- de huidige CAPE (actueel en maandcijfer, met de controle tegen Shiller), het historische percentiel en de mediaan sinds 1950, plus een grafiek;
+- een tabel met de CAPE per aandeel, de gewone K/W, de reële winstgroei en het effect op het verwachte rendement;
 - het impliciete rendement over 10 jaar (reëel ≈ 1/CAPE, plus een inflatie-aanname);
 - de *excess CAPE yield*: het CAPE-rendement min de reële rente, als maat voor hoe aantrekkelijk aandelen zijn ten opzichte van obligaties.
 
 De CAPE wordt op twee manieren gebruikt:
 
 1. **Verwacht rendement**: voor aandelen met Amerikaanse blootstelling (VS 100%, wereld 70%) wordt de vaste aanname gemengd met het CAPE-rendement. Het gewicht loopt op met je horizon, tot 60% bij 10 jaar of langer. Een dure markt verlaagt zo het verwachte rendement, en de optimizer schuift binnen aandelen iets naar goedkopere regio's. Uit te zetten met *Waardering (CAPE) meewegen*.
+   Voor **losse aandelen** komt daar een lichte correctie op de eigen CAPE bij: 30% × (1/CAPE aandeel − 1/CAPE markt), oplopend met de horizon en begrensd op ±3%-punt per jaar. Bewust licht, omdat de CAPE van één bedrijf veel minder zegt dan die van een index: snelle groeiers (NVIDIA, ASML) ogen altijd duur, cyclische bedrijven in een dal goedkoop.
 2. **Crashrisico**: als signaal met een bescheiden gewicht. De CAPE is een slechte timer (markten kunnen jaren duur blijven), maar dure markten vallen vaak dieper.
 
 Voor Europa, Nederland en opkomende markten is geen gratis CAPE-bron. Vul daar desgewenst zelf een actuele waarde in onder `cape_overrides` in [`app/data/valuation.json`](app/data/valuation.json); anders rekent de app voor die regio's zonder waarderingscorrectie.
@@ -118,6 +126,7 @@ In de DEGIRO-webtrader: **Portefeuille** → **Exporteren** → **CSV**. Upload 
 | `NEWS_LANGUAGE` | `nl` | `nl` of `en` |
 | `RISK_FREE_RATE` | `0.025` | Risicovrije rente voor de Sharpe-ratio |
 | `PRICE_HISTORY_PERIOD` | `3y` | Koershistorie |
+| `SEC_USER_AGENT` | `finance-webapp research tool` | User-Agent voor de SEC-API (jaarverslagen). De SEC vraagt om contactgegevens; vul desgewenst je eigen naam en e-mailadres in |
 
 ### Beleggingsuniversum aanpassen
 
@@ -133,7 +142,8 @@ app/
   analytics.py      Trendindicatoren, marktregime, risicomaatstaven, stresstests
   costs.py          Kostenmodel: orderkosten, valutakosten, spread, TER
   crash.py          Crashrisico-score en defensief advies
-  valuation.py      CAPE (Shiller-PE): ophalen, kerncijfers, rendementscorrectie
+  valuation.py      CAPE (Shiller-PE): zelf berekenen, actuele CAPE, kerncijfers, rendementscorrectie
+  fundamentals.py   CAPE per aandeel uit SEC-jaarverslagen (nettowinst, aandelen, inflatiecorrectie)
   portfolio.py      Profiel → strategische/tactische mix → optimalisatie → orders / herbalancering
   ai.py             Claude: nieuwsanalyse (structured output), portefeuille-uitleg, vraagbaak
   degiro_import.py  Parser voor de DEGIRO Portefeuille-CSV (NL/EN)
@@ -158,6 +168,7 @@ De tests draaien offline op demo-data; de AI-aanroepen worden gesimuleerd.
 ## Beperkingen
 
 - Koersen van Yahoo Finance zijn gratis maar onofficieel en soms vertraagd of tijdelijk niet beschikbaar (de app valt dan terug op de cache).
+- De CAPE per aandeel gebruikt de laatste 10 *boekjaren* (geen kwartaalcijfers) en de nettowinst zoals gerapporteerd, inclusief eenmalige posten. Bedrijven zonder SEC-rapportage hebben geen eigen CAPE.
 - Verwachte rendementen zijn grove schattingen; backtests met de huidige gewichten kijken achteruit en voorspellen niets.
 - Belasting (box 3) en dividendbelasting worden niet meegerekend. Transactie-, valuta-, spread- en fondskosten wel, maar op basis van aanpasbare schattingen.
 - AI-analyses kunnen fouten bevatten. Gebruik ze als tweede mening, niet als beslissing.

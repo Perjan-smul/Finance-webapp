@@ -1,5 +1,5 @@
 {
-  "_note": "Waarderingsinstellingen. De CAPE van de S&P 500 wordt automatisch opgehaald uit de dataset van Robert Shiller. Voor andere regio's is geen gratis bron; vul daar desgewenst zelf een actuele CAPE in (bijv. van Research Affiliates of Barclays), anders rekent de app voor die regio zonder waarderingscorrectie.",
+  "_note": "Waarderingsinstellingen. De CAPE van de S&P 500 rekent de app zelf uit met de ruwe koers-, winst- en CPI-reeksen uit de dataset van Robert Shiller (en de laatste dagkoers). Voor andere regio's is geen gratis bron; vul daar desgewenst zelf een actuele CAPE in (bijv. van Research Affiliates of Barclays), anders rekent de app voor die regio zonder waarderingscorrectie.",
   "us_share_by_region": {
     "Verenigde Staten": 1.0,
     "Wereld": 0.70
@@ -10,5 +10,8 @@
     "Opkomende markten": null
   },
   "inflation_assumption": 0.02,
-  "max_cape_weight": 0.6
+  "max_cape_weight": 0.6,
+  "_stock_note": "Losse aandelen: CAPE uit jaarverslagen (SEC). Correctie = stock_cape_weight × (1/CAPE aandeel − 1/CAPE markt), begrensd op ± stock_cape_max_adjustment per jaar.",
+  "stock_cape_weight": 0.3,
+  "stock_cape_max_adjustment": 0.03
 }

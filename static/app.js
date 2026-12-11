@@ -149,10 +149,16 @@ async function loadValuation() {
     const v = await api("/api/valuation");
     const kpi = (label, value, sub) => `<div class="cost-item"><div class="label">${label}</div><div class="value">${value}</div><div class="sub">${sub}</div></div>`;
     $("#cape-kpis").innerHTML = [
-      kpi("CAPE nu", `<span class="${v.percentile_since_1950 > 0.8 ? "neg" : v.percentile_since_1950 < 0.3 ? "pos" : ""}">${num(v.cape, 1)}</span>`, `${pct(v.percentile_since_1950, 0)}-percentiel sinds 1950 · mediaan ${num(v.median_since_1950, 1)}`),
+      kpi("CAPE nu", `<span class="${v.percentile_since_1950 > 0.8 ? "neg" : v.percentile_since_1950 < 0.3 ? "pos" : ""}">${num(v.cape, 1)}</span>`, `${pct(v.percentile_since_1950, 0)}-percentiel sinds 1950 · mediaan ${num(v.median_since_1950, 1)}` + (v.cape_live ? ` · met dagkoers ${esc(v.live_date)}` : "")),
       kpi("Impliciet rendement 10 jr", pct(v.expected_nominal_return_10y), `reëel ${pct(v.expected_real_return_10y)} (1/CAPE) + ${pct(v.settings.inflation_assumption, 0)} inflatie`),
       kpi("Excess CAPE yield", v.excess_cape_yield === null ? "–" : pct(v.excess_cape_yield), "CAPE-rendement min reële rente: hoe aantrekkelijk aandelen zijn t.o.v. obligaties"),
     ].join("");
+    const chk = v.check_vs_shiller;
+    $("#cape-method").innerHTML =
+      (v.cape_live ? `Actueel: S&amp;P 500 ${num(v.live_price, 0)} (${esc(v.live_date)}) ÷ gemiddelde reële winst ${num(v.real_earnings_10y_avg, 1)} = <b>${num(v.cape_live, 1)}</b>. Laatste maandcijfer: ${num(v.cape_monthly, 1)}. ` : `Laatste maandcijfer: ${num(v.cape_monthly, 1)}. `) +
+      `Winstcijfers t/m ${esc(v.earnings_as_of || "–")}.` +
+      (chk ? ` Controle: onze berekening ${num(chk.computed_latest, 2)} vs. Shillers gepubliceerde PE10 ${num(chk.published_latest, 2)} (max. verschil ${num(chk.max_abs_diff, 3)} over ${chk.months_compared} maanden).` : "");
+    renderStockCapes(v.stocks || []);
     const median = v.history.map(() => v.median_since_1950);
     chart("cape-chart", {
       type: "line",
@@ -168,6 +174,27 @@ async function loadValuation() {
   } catch (err) {
     $("#cape-kpis").innerHTML = `<span class="muted">CAPE niet beschikbaar: ${esc(err.message)}</span>`;
   }
+}
+
+function renderStockCapes(rows) {
+  if (!rows.length) {
+    $("#stock-cape-table").innerHTML = `<tr><td class="muted">Geen jaarcijfers beschikbaar (SEC niet bereikbaar?).</td></tr>`;
+    return;
+  }
+  const bn = (x) => (x === null || x === undefined ? "–" : `€${num(x / 1e9, 0)} mld`);
+  $("#stock-cape-table").innerHTML =
+    `<tr><th>Aandeel</th><th class="num">CAPE</th><th class="num">K/W (laatste jaar)</th><th class="num">Reële winstgroei/jr</th><th class="num">Beurswaarde</th><th class="num">Gem. reële winst</th><th>Boekjaren</th><th class="num">Effect op verwacht rendement*</th></tr>` +
+    rows.map((r) => `<tr>
+      <td><b>${esc(r.ticker)}</b> <span class="muted">${esc(r.name)}</span></td>
+      <td class="num">${r.cape === null ? `<span class="muted" title="${esc(r.note || "")}">n.v.t.</span>` : num(r.cape, 1)}</td>
+      <td class="num">${r.pe === null ? "–" : num(r.pe, 1)}</td>
+      <td class="num">${r.real_earnings_growth === null ? "–" : pct(r.real_earnings_growth)}</td>
+      <td class="num">${bn(r.market_cap_eur)}</td>
+      <td class="num">${bn(r.avg_real_earnings_eur)}</td>
+      <td class="muted small">${esc(r.first_year.slice(0, 4))}–${esc(r.last_year.slice(0, 4))} (${r.years}) · ${esc(r.reporting_currency)} · ${esc(r.inflation_index)}</td>
+      <td class="num ${r.adjustment_10y > 0 ? "pos" : r.adjustment_10y < 0 ? "neg" : ""}">${r.adjustment_10y > 0 ? "+" : ""}${pct(r.adjustment_10y, 2)}</td>
+    </tr>`).join("") +
+    `<tr><td colspan="8" class="muted small">* bij 10 jaar horizon, t.o.v. markt-CAPE ${num(rows[0].reference_cape, 1)}; bovenop de correctie voor de marktwaardering.</td></tr>`;
 }
 
 $("#refresh-prices").addEventListener("click", async (e) => {

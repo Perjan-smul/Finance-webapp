@@ -43,4 +43,7 @@ CACHE_DIR = Path(os.getenv("CACHE_DIR", BASE_DIR / ".cache"))
 UNIVERSE_FILE = Path(os.getenv("UNIVERSE_FILE", BASE_DIR / "app" / "data" / "universe.json"))
 
 RISK_FREE_RATE = float(os.getenv("RISK_FREE_RATE", "0.025"))  # jaarlijks, EUR
+# De SEC (jaarverslagen voor de CAPE per aandeel) vraagt om een User-Agent met contactgegevens.
+# Standaard een algemene naam; vul desgewenst zelf iets in als "Naam e-mailadres".
+SEC_USER_AGENT = os.getenv("SEC_USER_AGENT", "finance-webapp research tool")
 TRADING_DAYS = 252

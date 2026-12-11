@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import ai, analytics, config, crash, market, news, valuation
+from . import ai, analytics, config, crash, fundamentals, market, news, valuation
 from .degiro_import import parse_portfolio_csv
 from .portfolio import Profile, build_portfolio, rebalance
 from .universe import ASSET_CLASSES, load_universe
@@ -108,7 +108,23 @@ def get_valuation():
     summary = valuation.cape_summary()
     if summary is None:
         raise HTTPException(503, "CAPE-data niet beschikbaar")
-    return {**summary, "settings": {k: v for k, v in valuation.settings().items() if not k.startswith("_")}}
+    return {
+        **summary,
+        "stocks": _stock_capes(summary),
+        "settings": {k: v for k, v in valuation.settings().items() if not k.startswith("_")},
+    }
+
+
+def _stock_capes(summary: dict | None) -> list[dict]:
+    """CAPE per aandeel, met de correctie op het verwachte rendement bij een horizon van 10 jaar."""
+    prices, _ = market.get_prices()
+    u = load_universe()
+    rows = []
+    for ticker, row in fundamentals.stock_capes(prices).items():
+        inst = u.get(ticker)
+        reference = (valuation.region_cape(inst.region, summary) or summary["cape"]) if summary else None
+        rows.append({**row, "reference_cape": reference, "adjustment_10y": valuation.stock_adjustment(row["cape"], reference, 10)})
+    return sorted(rows, key=lambda r: (r["cape"] is None, r["cape"] or 0))
 
 
 @app.get("/api/news")
@@ -199,6 +215,9 @@ def ai_chat(req: ChatRequest):
         },
         "producten": {i.ticker: f"{i.name} ({i.asset_class}, {i.sector})" for i in u.instruments},
         "waardering_cape": {k: v for k, v in (valuation.cape_summary() or {}).items() if k != "history"},
+        "cape_per_aandeel": {
+            t: {k: r[k] for k in ("cape", "pe", "years", "real_earnings_growth")} for t, r in fundamentals.stock_capes(prices).items()
+        },
     }
     if analysis:
         context["nieuwsanalyse"] = {k: analysis[k] for k in ("market_summary", "market_risk", "themes", "instruments")}

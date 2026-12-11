@@ -13,7 +13,7 @@ import math
 import numpy as np
 import pandas as pd
 
-from . import analytics, config, costs, valuation
+from . import analytics, config, costs, fundamentals, valuation
 from .portfolio import Profile, build_portfolio, rebalance
 from .universe import load_universe
 
@@ -331,6 +331,7 @@ def _expected_return(prices: pd.DataFrame, weights: dict[str, float], profile: P
 
     universe = load_universe()
     cape = valuation.cape_summary() if profile.use_valuation else None
+    stock_capes = fundamentals.stock_capes(prices) if profile.use_valuation else {}
     total = 0.0
     for t, w in weights.items():
         if t == "__CASH__":
@@ -338,7 +339,7 @@ def _expected_return(prices: pd.DataFrame, weights: dict[str, float], profile: P
             continue
         inst = universe.get(t)
         prior = PRIOR_RETURN[inst.asset_class]
-        val = valuation.valuation_adjustment(inst.region, prior, profile.horizon_years, cape) if inst.asset_class == "equity" else 0.0
+        val = sum(valuation.instrument_adjustment(inst, prior, profile.horizon_years, cape, stock_capes))
         total += w * (prior + val - costs.ter(inst))
     return total
 

@@ -44,14 +44,20 @@
     </div>
     <div class="grid2">
       <div class="card">
-        <h3>Waardering S&amp;P 500 — CAPE (Shiller-PE)</h3>
+        <h3>Waardering S&amp;P 500 — CAPE (Shiller-PE), zelf berekend</h3>
         <div class="grid3" id="cape-kpis"><div class="muted">laden…</div></div>
-        <p class="muted small">De CAPE deelt de koers door de gemiddelde, voor inflatie gecorrigeerde winst van de afgelopen 10 jaar. Een hoge CAPE voorspelt niet <i>wanneer</i> een daling komt, maar hangt wel samen met lagere rendementen over de volgende ~10 jaar (vuistregel: reëel rendement ≈ 1/CAPE). De app verlaagt daarom het verwachte rendement van Amerikaanse en wereldwijde aandelen bij een hoge CAPE, zwaarder bij een lange horizon. Bron: dataset van Robert Shiller.</p>
+        <p class="muted small" id="cape-method"></p>
+        <p class="muted small">CAPE = koers ÷ gemiddelde, voor inflatie gecorrigeerde winst van de afgelopen 10 jaar. De app rekent dit zelf uit met de ruwe reeksen (S&amp;P 500-koers, winst per aandeel, Amerikaanse CPI) uit de dataset van Robert Shiller, en met de laatste dagkoers voor een actuele waarde. Een hoge CAPE voorspelt niet <i>wanneer</i> een daling komt, maar hangt wel samen met lagere rendementen over de volgende ~10 jaar (vuistregel: reëel rendement ≈ 1/CAPE). De app verlaagt daarom het verwachte rendement van Amerikaanse en wereldwijde aandelen bij een hoge CAPE, zwaarder bij een lange horizon.</p>
       </div>
       <div class="card">
         <h3>CAPE sinds 1950</h3>
         <canvas id="cape-chart" height="170"></canvas>
       </div>
+    </div>
+    <div class="card">
+      <h3>CAPE per aandeel — uit jaarverslagen</h3>
+      <div class="table-wrap"><table id="stock-cape-table"><tr><td class="muted">laden…</td></tr></table></div>
+      <p class="muted small">Beurswaarde (koers × uitstaande aandelen) ÷ gemiddelde inflatiegecorrigeerde nettowinst over de laatste 10 boekjaren, uit de jaarverslagen bij de Amerikaanse beurstoezichthouder SEC (10-K/20-F). Met totalen in plaats van winst per aandeel, zodat aandelensplitsingen niet storen. Alleen voor bedrijven die bij de SEC rapporteren; Adyen, Wolters Kluwer en Ahold Delhaize hebben daarom geen eigen CAPE. Let op: snelle groeiers hebben altijd een hoge CAPE (de winst van 10 jaar geleden was veel lager), daarom weegt de app deze maatstaf maar licht mee: maximaal ±3%-punt per jaar op het verwachte rendement.</p>
     </div>
     <div class="card">
       <h3>Koersontwikkeling afgelopen jaar (geïndexeerd = 100, in EUR)</h3>

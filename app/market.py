@@ -6,6 +6,7 @@ zodat de app altijd bruikbaar blijft.
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
@@ -103,6 +104,7 @@ def get_prices(force_refresh: bool = False) -> tuple[pd.DataFrame, str]:
                 prices = _to_eur(raw[[c for c in tickers if c in raw.columns]], fx)
                 source = "yahoo"
                 prices.to_pickle(_cache_file())
+                _store_fx(fx)
             except Exception as exc:  # netwerk, rate-limit, ...
                 log.warning("Koersdownload mislukt (%s); val terug op cache of demo-data", exc)
                 if _cache_file().exists():
@@ -117,6 +119,36 @@ def get_prices(force_refresh: bool = False) -> tuple[pd.DataFrame, str]:
         return prices, source
 
 
+# ------------------------------------------------------------------ wisselkoersen
+
+DEMO_FX = {"EUR": 1.0, "USD": 1.10}
+
+
+def _store_fx(fx: pd.DataFrame) -> None:
+    universe = load_universe()
+    rates = {}
+    for cur, ticker in universe.fx.items():
+        if ticker in fx.columns and fx[ticker].dropna().size:
+            rates[cur] = float(fx[ticker].dropna().iloc[-1])
+    if rates:
+        config.CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        (config.CACHE_DIR / "fx.json").write_text(json.dumps(rates), encoding="utf-8")
+
+
+def fx_rates() -> dict[str, float]:
+    """Laatste wisselkoersen als 'vreemde valuta per EUR' (bv. {"USD": 1.08})."""
+    if config.DEMO_MODE:
+        return dict(DEMO_FX)
+    get_prices()  # vult de cache als dat nog niet gebeurd is
+    f = config.CACHE_DIR / "fx.json"
+    if f.exists():
+        try:
+            return {"EUR": 1.0, **json.loads(f.read_text(encoding="utf-8"))}
+        except ValueError:
+            pass
+    return {"EUR": 1.0}
+
+
 # ------------------------------------------------------------------ macro-indicatoren voor crashrisico
 
 MACRO_TICKERS = {
@@ -125,6 +157,7 @@ MACRO_TICKERS = {
     "us3m": "^IRX",  # 3-maands Amerikaanse rente (in %)
     "hy": "HYG",  # high-yield bedrijfsobligaties
     "ust": "IEF",  # 7-10 jaars Amerikaanse staatsobligaties
+    "sp500": "^GSPC",  # S&P 500-index (in USD), voor de actuele CAPE
 }
 
 
@@ -136,11 +169,12 @@ def _synthetic_macro(index: pd.DatetimeIndex, seed: int = 11) -> pd.DataFrame:
     us3m = 2.6 + np.cumsum(rng.normal(0, 0.02, n))
     hy = 80 * np.exp(np.cumsum(rng.normal(0.0002, 0.004, n)))
     ust = 95 * np.exp(np.cumsum(rng.normal(0.0001, 0.003, n)))
-    return pd.DataFrame({"vix": vix, "us10y": us10y, "us3m": us3m, "hy": hy, "ust": ust}, index=index)
+    sp500 = 5000 * np.exp(np.cumsum(rng.normal(0.0003, 0.01, n)))
+    return pd.DataFrame({"vix": vix, "us10y": us10y, "us3m": us3m, "hy": hy, "ust": ust, "sp500": sp500}, index=index)
 
 
 def get_macro(force_refresh: bool = False) -> pd.DataFrame:
-    """Macro-reeksen (kolommen: vix, us10y, us3m, hy, ust). Kan lege kolommen bevatten."""
+    """Macro-reeksen (kolommen: vix, us10y, us3m, hy, ust, sp500). Kan lege kolommen bevatten."""
     key = "macro"
     with _lock:
         hit = _cache.get(key)

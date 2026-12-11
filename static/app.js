@@ -1,0 +1,422 @@
+// Frontend van de AI Beleggingsassistent (vanilla JS + Chart.js)
+
+const $ = (sel) => document.querySelector(sel);
+const state = { universe: null, trends: null, proposal: null, holdings: null, cash: 0, chat: [], analysis: null, charts: {} };
+
+const CLASS_LABELS = { equity: "Aandelen", bonds: "Obligaties", real_estate: "Vastgoed", gold: "Goud", cash: "Geldmarkt" };
+const CLASS_COLORS = { equity: "#4f8cff", bonds: "#2fbf71", real_estate: "#b07cff", gold: "#f5c542", cash: "#8b93a7" };
+const PALETTE = ["#4f8cff", "#2fbf71", "#f5a623", "#ef5350", "#b07cff", "#26c6da", "#f5c542", "#ec407a", "#8d6e63", "#9ccc65"];
+
+// ---------------------------------------------------------------- helpers
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+const pct = (x, d = 1) => (x === null || x === undefined || Number.isNaN(x) ? "–" : `${(x * 100).toFixed(d)}%`);
+const signPct = (x, d = 1) => (x === null || x === undefined ? "–" : `<span class="${x >= 0 ? "pos" : "neg"}">${x >= 0 ? "+" : ""}${(x * 100).toFixed(d)}%</span>`);
+const eur = (x) => (x === null || x === undefined ? "–" : new Intl.NumberFormat("nl-NL", { style: "currency", currency: "EUR" }).format(x));
+const num = (x, d = 2) => (x === null || x === undefined ? "–" : Number(x).toLocaleString("nl-NL", { minimumFractionDigits: d, maximumFractionDigits: d }));
+const spinner = (txt) => `<span class="spinner"></span>${esc(txt)}`;
+
+function trendTag(label) {
+  const cls = /opwaarts/i.test(label) ? "up" : /neerwaarts/i.test(label) ? "down" : "side";
+  return `<span class="tag ${cls}">${esc(label)}</span>`;
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    headers: opts.body && !(opts.body instanceof FormData) ? { "Content-Type": "application/json" } : {},
+    ...opts,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const detail = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail || data);
+    throw new Error(detail || `HTTP ${res.status}`);
+  }
+  return data;
+}
+
+// Minimale, veilige Markdown-weergave (alles wordt eerst ge-escaped)
+function md(text) {
+  const lines = esc(text).split("\n");
+  let html = "", inList = false;
+  for (let line of lines) {
+    line = line.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/(^|[^*])\*(?!\s)(.+?)\*/g, "$1<i>$2</i>");
+    const h = line.match(/^#{1,4}\s+(.*)/);
+    const li = line.match(/^\s*[-*•]\s+(.*)/) || line.match(/^\s*\d+\.\s+(.*)/);
+    if (li) {
+      if (!inList) { html += "<ul>"; inList = true; }
+      html += `<li>${li[1]}</li>`;
+      continue;
+    }
+    if (inList) { html += "</ul>"; inList = false; }
+    if (h) html += `<h3>${h[1]}</h3>`;
+    else if (line.trim()) html += `<p>${line}</p>`;
+  }
+  if (inList) html += "</ul>";
+  return html;
+}
+
+function chart(id, config) {
+  if (state.charts[id]) state.charts[id].destroy();
+  if (typeof Chart === "undefined") return; // CDN niet bereikbaar
+  Chart.defaults.color = "#8b93a7";
+  Chart.defaults.borderColor = "#2a3350";
+  state.charts[id] = new Chart(document.getElementById(id), config);
+}
+
+// ---------------------------------------------------------------- tabs
+document.querySelectorAll("#tabs button").forEach((btn) =>
+  btn.addEventListener("click", () => {
+    document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("active", b === btn));
+    document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.id === `tab-${btn.dataset.tab}`));
+    if (btn.dataset.tab === "nieuws" && !state.newsLoaded) loadNews();
+  })
+);
+
+// ---------------------------------------------------------------- status & markt
+async function loadStatus() {
+  try {
+    const s = await api("/api/status");
+    const src = { yahoo: "Yahoo Finance", cache: "cache (offline)", demo: "DEMO-data" }[s.data_source] || s.data_source;
+    const aiTxt = s.ai.enabled ? (s.ai.credentials_in_env ? `AI: ${s.ai.model}` : "AI: geen API-sleutel gevonden") : "AI uit";
+    $("#status").innerHTML = `Koersen t/m ${esc(s.as_of)} <span class="pill">${esc(src)}</span><span class="pill">${esc(aiTxt)}</span>`;
+  } catch (e) {
+    $("#status").innerHTML = `<span class="error">${esc(e.message)}</span>`;
+  }
+}
+
+function renderRegime(regime) {
+  $("#regime-label").innerHTML = `<span class="${regime.label === "Hoog" ? "neg" : regime.label === "Laag" ? "pos" : ""}">${esc(regime.label)}</span> <span class="muted small">(${(regime.stress * 100).toFixed(0)}/100)</span>`;
+  $("#regime-detail").textContent = `${regime.benchmark_below_sma200 ? "Index onder" : "Index boven"} 200-daags gemiddelde · vol ${pct(regime.benchmark_volatility, 0)} · ${pct(regime.benchmark_drawdown)} vanaf top`;
+  const names = { trend: "Trend", volatiliteit: "Volatiliteit", drawdown: "Daling v. top", nieuws: "Nieuws (AI)" };
+  $("#regime-components").innerHTML = Object.entries(regime.components)
+    .map(([k, v]) => `<div class="bar"><span>${esc(names[k] || k)}</span><div class="track"><div class="fill" style="width:${(v * 100).toFixed(0)}%"></div></div><span class="num">${(v * 100).toFixed(0)}</span></div>`)
+    .join("");
+}
+
+async function loadTrends(refresh = false) {
+  const t = await api(`/api/trends${refresh ? "?refresh=true" : ""}`);
+  state.trends = t;
+  renderRegime(t.regime);
+  const bench = t.instruments.find((i) => i.ticker === t.regime.benchmark);
+  if (bench) {
+    $("#bench-ret").innerHTML = signPct(bench.return_12m);
+    $("#bench-detail").innerHTML = `12 mnd · 1 mnd ${signPct(bench.return_1m)} · ${trendTag(bench.trend_label)}`;
+  }
+  const show = ["IWDA.AS", "CSPX.AS", "CSX5.AS", "EMIM.AS", "IEAG.AS", "4GLD.DE"].filter((x) => t.chart.series[x]);
+  chart("market-chart", {
+    type: "line",
+    data: {
+      labels: t.chart.dates,
+      datasets: show.map((tk, i) => ({
+        label: t.instruments.find((x) => x.ticker === tk)?.name || tk,
+        data: t.chart.series[tk], borderColor: PALETTE[i], pointRadius: 0, borderWidth: 1.6, tension: 0.2,
+      })),
+    },
+    options: { interaction: { mode: "index", intersect: false }, scales: { x: { ticks: { maxTicksLimit: 8 } } } },
+  });
+  renderTrendsTable(t.instruments);
+}
+
+function renderTrendsTable(rows) {
+  const cols = [
+    ["name", "Product"], ["asset_class", "Categorie"], ["last", "Koers €", "num"], ["return_1m", "1 mnd", "num"],
+    ["return_3m", "3 mnd", "num"], ["return_12m", "12 mnd", "num"], ["volatility_1y", "Vol 1j", "num"],
+    ["max_drawdown_1y", "Max daling 1j", "num"], ["rsi14", "RSI", "num"], ["trend_label", "Trend"],
+  ];
+  const table = $("#trends-table");
+  const render = (data) => {
+    table.innerHTML = `<tr>${cols.map(([k, l, c]) => `<th data-k="${k}" class="${c || ""}">${l}</th>`).join("")}</tr>` +
+      data.map((r) => `<tr>
+        <td><b>${esc(r.name)}</b><br><span class="muted small">${esc(r.ticker)} · ${esc(r.type)} · ${esc(r.exchange)}</span></td>
+        <td>${esc(CLASS_LABELS[r.asset_class])}<br><span class="muted small">${esc(r.sector)}</span></td>
+        <td class="num">${num(r.last)}</td><td class="num">${signPct(r.return_1m)}</td><td class="num">${signPct(r.return_3m)}</td>
+        <td class="num">${signPct(r.return_12m)}</td><td class="num">${pct(r.volatility_1y)}</td><td class="num">${signPct(r.max_drawdown_1y)}</td>
+        <td class="num ${r.rsi14 > 70 ? "neg" : r.rsi14 < 30 ? "pos" : ""}">${num(r.rsi14, 0)}</td><td>${trendTag(r.trend_label)}</td></tr>`).join("");
+    table.querySelectorAll("th").forEach((th) => th.addEventListener("click", () => {
+      const k = th.dataset.k;
+      const dir = table.dataset.sort === k ? -1 : 1;
+      table.dataset.sort = dir === 1 ? k : "";
+      render([...data].sort((a, b) => (a[k] > b[k] ? dir : a[k] < b[k] ? -dir : 0)));
+    }));
+  };
+  render(rows);
+}
+
+$("#refresh-prices").addEventListener("click", async (e) => {
+  e.target.disabled = true;
+  try { await loadTrends(true); await loadStatus(); } catch (err) { alert(err.message); }
+  e.target.disabled = false;
+});
+
+// ---------------------------------------------------------------- profiel & portefeuille
+const APPETITE_LABELS = [[20, "Zeer defensief"], [40, "Defensief"], [60, "Neutraal"], [80, "Offensief"], [101, "Zeer offensief"]];
+const form = $("#profile-form");
+form.risk_appetite.addEventListener("input", () => ($("#appetite-label").textContent = APPETITE_LABELS.find(([l]) => +form.risk_appetite.value < l)[1]));
+form.market_risk_sensitivity.addEventListener("input", () => ($("#sens-label").textContent = form.market_risk_sensitivity.value));
+
+function readProfile() {
+  const p = {
+    risk_appetite: +form.risk_appetite.value,
+    market_risk_sensitivity: +form.market_risk_sensitivity.value,
+    horizon_years: +form.horizon_years.value,
+    amount: +form.amount.value,
+    max_position: +form.max_position.value / 100,
+    max_single_stock: +form.max_single_stock.value / 100,
+    allow_single_stocks: form.allow_single_stocks.checked,
+    use_ai_sentiment: form.use_ai_sentiment.checked,
+    excluded_sectors: [...form.excluded_sectors.selectedOptions].map((o) => o.value),
+  };
+  localStorage.setItem("profile", JSON.stringify(p));
+  return p;
+}
+
+function restoreProfile() {
+  const p = JSON.parse(localStorage.getItem("profile") || "null");
+  if (!p) return;
+  form.risk_appetite.value = p.risk_appetite;
+  form.market_risk_sensitivity.value = p.market_risk_sensitivity;
+  form.horizon_years.value = p.horizon_years;
+  form.amount.value = p.amount;
+  form.max_position.value = Math.round(p.max_position * 100);
+  form.max_single_stock.value = Math.round(p.max_single_stock * 100);
+  form.allow_single_stocks.checked = p.allow_single_stocks;
+  form.use_ai_sentiment.checked = p.use_ai_sentiment;
+  [...form.excluded_sectors.options].forEach((o) => (o.selected = p.excluded_sectors.includes(o.value)));
+  form.risk_appetite.dispatchEvent(new Event("input"));
+  form.market_risk_sensitivity.dispatchEvent(new Event("input"));
+}
+
+form.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const btn = form.querySelector("button[type=submit]");
+  btn.disabled = true;
+  $("#portfolio-empty").hidden = false;
+  $("#portfolio-empty").innerHTML = spinner(form.use_ai_sentiment.checked ? "Portefeuille samenstellen (incl. AI-nieuwsanalyse, kan even duren)…" : "Portefeuille samenstellen…");
+  try {
+    state.proposal = await api("/api/portfolio", { method: "POST", body: JSON.stringify(readProfile()) });
+    renderProposal(state.proposal);
+  } catch (err) {
+    $("#portfolio-empty").innerHTML = `<span class="error">${esc(err.message)}</span>`;
+  }
+  btn.disabled = false;
+});
+
+function renderProposal(p) {
+  $("#portfolio-empty").hidden = true;
+  $("#portfolio-result").hidden = false;
+  $("#explain-card").hidden = true;
+  $("#p-label").textContent = p.profile_label;
+  $("#p-shift").textContent = p.tactical_shift > 0.001
+    ? `Marktrisico ${p.regime.label.toLowerCase()}: ${pct(p.tactical_shift)} uit aandelen geschoven`
+    : `Marktrisico ${p.regime.label.toLowerCase()}: geen tactische aanpassing`;
+  $("#p-ret").textContent = pct(p.expected.return);
+  $("#p-vol").textContent = pct(p.expected.volatility);
+  $("#p-bad").textContent = `Slecht jaar (1 op 20): ${pct(p.expected.bad_year_95)}`;
+  $("#p-dd").innerHTML = signPct(p.historical.max_drawdown);
+  $("#p-hist").textContent = `grootste daling · rendement ${pct(p.historical.expected_return_hist)}/jr · beta ${num(p.historical.beta)}`;
+
+  const classes = Object.keys(p.realized_mix);
+  chart("mix-chart", {
+    type: "doughnut",
+    data: { labels: classes.map((c) => CLASS_LABELS[c]), datasets: [{ data: classes.map((c) => +(p.realized_mix[c] * 100).toFixed(1)), backgroundColor: classes.map((c) => CLASS_COLORS[c]), borderWidth: 0 }] },
+    options: { plugins: { legend: { position: "right" }, tooltip: { callbacks: { label: (c) => `${c.label}: ${c.raw}%` } } } },
+  });
+  $("#mix-note").innerHTML = "Strategisch → na marktrisico: " + Object.keys(p.strategic_mix)
+    .map((c) => `${CLASS_LABELS[c]} ${pct(p.strategic_mix[c], 0)} → ${pct(p.tactical_mix[c], 0)}`).join(" · ");
+
+  if (p.historical.history) {
+    chart("backtest-chart", {
+      type: "line",
+      data: {
+        labels: p.historical.history.map((x) => x.date),
+        datasets: [
+          { label: "Deze portefeuille", data: p.historical.history.map((x) => x.value), borderColor: "#4f8cff", pointRadius: 0, borderWidth: 2 },
+          { label: "MSCI World", data: (p.historical.benchmark_history || []).map((x) => x.value), borderColor: "#8b93a7", pointRadius: 0, borderWidth: 1.4, borderDash: [4, 3] },
+        ],
+      },
+      options: { interaction: { mode: "index", intersect: false }, scales: { x: { ticks: { maxTicksLimit: 6 } } } },
+    });
+  }
+
+  $("#positions-table").innerHTML = `<tr><th>Product</th><th>Categorie</th><th class="num">Gewicht</th><th>Trend</th><th class="num">12 mnd</th><th class="num">Vol</th><th class="num">AI-sentiment</th></tr>` +
+    p.positions.map((x) => `<tr>
+      <td><b>${esc(x.name)}</b><br><span class="muted small">${esc(x.ticker)} · ${esc(x.isin)} · ${esc(x.type)}</span></td>
+      <td>${esc(x.asset_class_label)}<br><span class="muted small">${esc(x.sector)}</span></td>
+      <td class="num"><b>${pct(x.weight)}</b></td><td>${trendTag(x.trend_label)}</td>
+      <td class="num">${signPct(x.return_12m)}</td><td class="num">${pct(x.volatility_1y)}</td>
+      <td class="num">${x.sentiment === null || x.sentiment === undefined ? "–" : signPct(x.sentiment, 0).replace("%", "")}</td></tr>`).join("");
+
+  const o = p.orders;
+  $("#orders-table").innerHTML = `<tr><th>Actie</th><th>Product</th><th>ISIN</th><th>Beurs</th><th class="num">Aantal</th><th class="num">Koers (€)</th><th class="num">Bedrag</th><th></th></tr>` +
+    o.orders.map((x) => `<tr><td><span class="tag up">${esc(x.action)}</span></td><td>${esc(x.name)}</td><td>${esc(x.isin)}</td><td>${esc(x.exchange)}</td>
+      <td class="num"><b>${x.quantity}</b></td><td class="num">${num(x.price_eur)}</td><td class="num">${eur(x.value_eur)}</td><td class="muted small">${esc(x.note)}</td></tr>`).join("");
+  $("#orders-summary").innerHTML = `Belegd: <b>${eur(o.invested)}</b> · resterend als cash: <b>${eur(o.cash_left)}</b> (DEGIRO koopt alleen hele stukken). Koersen zijn indicatief; USD-aandelen worden in dollars verhandeld. Data per ${esc(p.as_of)}.`;
+
+  $("#stress-table").innerHTML = `<tr><th>Scenario</th><th class="num">Effect op portefeuille</th><th class="num">In euro's</th></tr>` +
+    p.stress_tests.map((s) => `<tr><td>${esc(s.scenario)}</td><td class="num">${signPct(s.impact)}</td><td class="num">${eur(s.impact * p.profile.amount)}</td></tr>`).join("");
+}
+
+$("#orders-csv").addEventListener("click", () => {
+  if (!state.proposal) return;
+  const rows = [["Actie", "Product", "ISIN", "Ticker", "Beurs", "Aantal", "Koers EUR", "Bedrag EUR"]]
+    .concat(state.proposal.orders.orders.map((o) => [o.action, o.name, o.isin, o.ticker, o.exchange, o.quantity, o.price_eur, o.value_eur]));
+  const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(";")).join("\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+  a.download = "orders-degiro.csv";
+  a.click();
+});
+
+$("#explain-btn").addEventListener("click", async (e) => {
+  e.target.disabled = true;
+  $("#explain-card").hidden = false;
+  $("#portfolio-result").hidden = false;
+  $("#explain-text").innerHTML = spinner("Claude analyseert je portefeuille…");
+  try {
+    const r = await api("/api/portfolio/explain", { method: "POST", body: JSON.stringify(readProfile()) });
+    $("#explain-text").innerHTML = md(r.explanation);
+  } catch (err) {
+    $("#explain-text").innerHTML = `<span class="error">${esc(err.message)}</span>`;
+  }
+  e.target.disabled = false;
+});
+
+// ---------------------------------------------------------------- nieuws
+async function loadNews() {
+  state.newsLoaded = true;
+  try {
+    const n = await api("/api/news");
+    state.news = n;
+    const sel = $("#news-filter");
+    sel.innerHTML = `<option value="">Alles</option><option value="MARKT">Algemeen marktnieuws</option>` +
+      state.universe.instruments.map((i) => `<option value="${esc(i.ticker)}">${esc(i.name)}</option>`).join("");
+    renderNews();
+  } catch (err) {
+    $("#news-list").innerHTML = `<span class="error">${esc(err.message)}</span>`;
+  }
+}
+
+function renderNews() {
+  const f = $("#news-filter").value;
+  const names = Object.fromEntries(state.universe.instruments.map((i) => [i.ticker, i.name]));
+  const items = Object.entries(state.news).filter(([k]) => !f || k === f).flatMap(([, v]) => v)
+    .sort((a, b) => (b.published || "").localeCompare(a.published || ""));
+  const seen = new Set();
+  $("#news-list").innerHTML = items.filter((i) => !seen.has(i.title) && seen.add(i.title)).slice(0, 150).map((i) => `
+    <div class="news-item">
+      ${i.link ? `<a href="${esc(i.link)}" target="_blank" rel="noopener noreferrer">${esc(i.title)}</a>` : esc(i.title)}
+      <div class="news-meta"><span class="tag">${esc(i.tag === "MARKT" ? "Markt" : names[i.tag] || i.tag)}</span> ${esc(i.source)} · ${i.published ? new Date(i.published).toLocaleString("nl-NL") : ""}</div>
+    </div>`).join("") || `<span class="muted">Geen nieuws gevonden.</span>`;
+}
+$("#news-filter").addEventListener("change", renderNews);
+
+$("#analyze-btn").addEventListener("click", async (e) => {
+  e.target.disabled = true;
+  $("#analysis").innerHTML = spinner("Claude leest het nieuws… (kan een minuut duren)");
+  try {
+    const a = await api("/api/ai/news-analysis", { method: "POST" });
+    state.analysis = a;
+    renderAnalysis(a);
+    await loadTrends(); // regime opnieuw tonen
+  } catch (err) {
+    $("#analysis").innerHTML = `<span class="error">${esc(err.message)}</span>`;
+  }
+  e.target.disabled = false;
+});
+
+function renderAnalysis(a) {
+  const names = Object.fromEntries(state.universe.instruments.map((i) => [i.ticker, i.name]));
+  $("#ai-sent").innerHTML = signPct(a.market_sentiment, 0).replace("%", "");
+  $("#ai-sent-detail").textContent = `Sentiment −100…+100 · nieuwsrisico ${(a.market_risk * 100).toFixed(0)}/100 · ${a.generated_at}`;
+  $("#analysis").classList.remove("muted");
+  $("#analysis").innerHTML = `
+    <p>${esc(a.market_summary)}</p>
+    <p class="muted small">Nieuwsrisico: <b>${(a.market_risk * 100).toFixed(0)}/100</b> · sentiment: <b>${(a.market_sentiment * 100).toFixed(0)}</b> · ${esc(a.generated_at)}</p>
+    <h3>Thema's</h3>
+    <table>${a.themes.map((t) => `<tr><td><b>${esc(t.theme)}</b></td><td><span class="tag ${t.impact === "positief" ? "up" : t.impact === "negatief" ? "down" : "side"}">${esc(t.impact)}</span></td><td>${esc(t.explanation)}</td></tr>`).join("")}</table>
+    <h3 style="margin-top:14px">Per product</h3>
+    <table><tr><th>Product</th><th class="num">Sentiment</th><th class="num">Zekerheid</th><th>Toelichting</th></tr>
+    ${[...a.instruments].sort((x, y) => y.sentiment - x.sentiment).map((i) => `<tr><td>${esc(names[i.ticker] || i.ticker)}</td><td class="num">${signPct(i.sentiment, 0).replace("%", "")}</td><td class="num">${pct(i.confidence, 0)}</td><td>${esc(i.summary)}</td></tr>`).join("")}</table>`;
+}
+
+// ---------------------------------------------------------------- DEGIRO import & herbalanceren
+$("#csv-file").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const fd = new FormData();
+  fd.append("file", file);
+  $("#import-result").innerHTML = spinner("Inlezen…");
+  try {
+    const r = await api("/api/degiro/import", { method: "POST", body: fd });
+    state.holdings = Object.fromEntries(r.holdings.map((h) => [h.ticker, h.quantity]));
+    state.cash = r.cash;
+    $("#import-result").innerHTML = `
+      <p>Totale waarde: <b>${eur(r.total_value_eur)}</b> · cash: <b>${eur(r.cash)}</b></p>
+      <table><tr><th>Product</th><th>ISIN</th><th class="num">Aantal</th><th class="num">Waarde €</th></tr>
+      ${r.holdings.map((h) => `<tr><td>${esc(h.name)}</td><td>${esc(h.isin)}</td><td class="num">${num(h.quantity, 0)}</td><td class="num">${eur(h.value_eur)}</td></tr>`).join("")}
+      ${r.unknown.map((h) => `<tr class="muted"><td>${esc(h.product)} <span class="tag side">niet in universum</span></td><td>${esc(h.isin)}</td><td class="num">${num(h.quantity, 0)}</td><td class="num">${eur(h.value_eur)}</td></tr>`).join("")}
+      </table>
+      ${r.unknown.length ? `<p class="muted small">Producten buiten het universum worden bij herbalanceren met rust gelaten. Voeg ze toe aan <code>app/data/universe.json</code> om ze mee te nemen.</p>` : ""}`;
+  } catch (err) {
+    $("#import-result").innerHTML = `<span class="error">${esc(err.message)}</span>`;
+  }
+});
+
+$("#rebalance-btn").addEventListener("click", async (e) => {
+  e.target.disabled = true;
+  $("#rebalance-result").innerHTML = spinner("Berekenen…");
+  try {
+    const r = await api("/api/rebalance", {
+      method: "POST",
+      body: JSON.stringify({ profile: readProfile(), holdings: state.holdings || {}, cash: state.cash || 0, extra_cash: +$("#extra-cash").value, min_trade_eur: +$("#min-trade").value }),
+    });
+    $("#rebalance-result").innerHTML = `
+      <p>Totaal vermogen (binnen universum + cash): <b>${eur(r.total_value)}</b> · verkopen ${eur(r.sell_total)} · kopen ${eur(r.buy_total)} · cash daarna ${eur(r.cash_after)}</p>
+      <table><tr><th>Actie</th><th>Product</th><th>ISIN</th><th class="num">Aantal</th><th class="num">Bedrag</th><th class="num">Nu</th><th class="num">Doel</th></tr>
+      ${r.orders.map((o) => `<tr><td><span class="tag ${o.action === "KOOP" ? "up" : "down"}">${esc(o.action)}</span></td><td>${esc(o.name)}</td><td>${esc(o.isin)}</td><td class="num"><b>${o.quantity}</b></td><td class="num">${eur(o.value_eur)}</td><td class="num">${pct(o.current_weight)}</td><td class="num">${pct(o.target_weight)}</td></tr>`).join("") || `<tr><td colspan="7" class="muted">Geen transacties nodig.</td></tr>`}
+      </table>
+      <p class="muted small">Tip: voer eerst de verkopen uit, daarna de aankopen. Let bij verkoop op eventuele fiscale gevolgen (box 3) en transactiekosten.</p>`;
+  } catch (err) {
+    $("#rebalance-result").innerHTML = `<span class="error">${esc(err.message)}</span>`;
+  }
+  e.target.disabled = false;
+});
+
+// ---------------------------------------------------------------- chat
+function renderChat() {
+  $("#chat-log").innerHTML = state.chat.map((m) => `<div class="msg ${m.role}">${m.role === "assistant" ? `<div class="md">${md(m.content)}</div>` : esc(m.content)}</div>`).join("");
+  $("#chat-log").scrollTop = 1e9;
+}
+
+$("#chat-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const q = $("#chat-input").value.trim();
+  if (!q) return;
+  $("#chat-input").value = "";
+  const history = [...state.chat];
+  state.chat.push({ role: "user", content: q });
+  renderChat();
+  $("#chat-log").insertAdjacentHTML("beforeend", `<div class="msg assistant" id="pending">${spinner("Denken…")}</div>`);
+  try {
+    const r = await api("/api/ai/chat", { method: "POST", body: JSON.stringify({ question: q, history, profile: state.proposal ? readProfile() : null }) });
+    state.chat.push({ role: "assistant", content: r.answer });
+  } catch (err) {
+    state.chat.pop();
+    $("#chat-input").value = q;
+    renderChat();
+    $("#chat-log").insertAdjacentHTML("beforeend", `<div class="msg assistant error">${esc(err.message)}</div>`);
+    return;
+  }
+  renderChat();
+});
+
+// ---------------------------------------------------------------- start
+(async function init() {
+  loadStatus();
+  state.universe = await api("/api/universe");
+  const sectors = [...new Set(state.universe.instruments.map((i) => i.sector))].sort();
+  $("#sector-select").innerHTML = sectors.map((s) => `<option value="${esc(s)}">${esc(s)}</option>`).join("");
+  restoreProfile();
+  try { await loadTrends(); } catch (err) { $("#regime-label").innerHTML = `<span class="error">${esc(err.message)}</span>`; }
+})();

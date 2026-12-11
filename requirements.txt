@@ -1,0 +1,10 @@
+fastapi>=0.115
+uvicorn[standard]>=0.30
+python-multipart>=0.0.9
+anthropic>=2.20
+yfinance>=0.2.50
+feedparser>=6.0
+numpy>=2.0
+pandas>=2.2
+scipy>=1.13
+pydantic>=2.7

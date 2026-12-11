@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Beleggingsassistent · DEGIRO</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.6/dist/chart.umd.min.js"></script>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span class="logo">◆</span>
+    <div>
+      <h1>AI Beleggingsassistent</h1>
+      <small>Nieuws · trends · portefeuilles op maat — voor je DEGIRO-rekening</small>
+    </div>
+  </div>
+  <div id="status" class="status">laden…</div>
+</header>
+
+<nav id="tabs">
+  <button data-tab="markt" class="active">Markt</button>
+  <button data-tab="portefeuille">Portefeuille</button>
+  <button data-tab="trends">Trends</button>
+  <button data-tab="nieuws">Nieuws &amp; AI</button>
+  <button data-tab="degiro">DEGIRO &amp; herbalanceren</button>
+  <button data-tab="chat">Vraag de AI</button>
+</nav>
+
+<main>
+  <!-- MARKT -->
+  <section id="tab-markt" class="tab active">
+    <div class="grid3">
+      <div class="card kpi"><h3>Marktrisico</h3><div id="regime-label" class="big">–</div><div id="regime-detail" class="muted"></div></div>
+      <div class="card kpi"><h3>Benchmark (MSCI World)</h3><div id="bench-ret" class="big">–</div><div id="bench-detail" class="muted"></div></div>
+      <div class="card kpi"><h3>AI-nieuwssentiment</h3><div id="ai-sent" class="big">–</div><div id="ai-sent-detail" class="muted">Klik op “Analyseer nieuws” op het tabblad Nieuws &amp; AI.</div></div>
+    </div>
+    <div class="card">
+      <h3>Componenten van de marktstress</h3>
+      <div id="regime-components" class="bars"></div>
+      <p class="muted small">Marktstress combineert de trend van de wereldindex (boven/onder 200-daags gemiddelde), de huidige volatiliteit t.o.v. het verleden, de daling vanaf de top en — als AI aan staat — het risico uit het nieuws. Bij hogere stress schuift de app (afhankelijk van je gevoeligheid) een deel van aandelen naar obligaties, geldmarkt en goud.</p>
+    </div>
+    <div class="card">
+      <h3>Koersontwikkeling afgelopen jaar (geïndexeerd = 100, in EUR)</h3>
+      <canvas id="market-chart" height="110"></canvas>
+    </div>
+  </section>
+
+  <!-- PORTEFEUILLE -->
+  <section id="tab-portefeuille" class="tab">
+    <div class="layout">
+      <form id="profile-form" class="card">
+        <h3>Jouw profiel</h3>
+        <label>Beleggingsstijl: <b id="appetite-label">Neutraal</b>
+          <input type="range" name="risk_appetite" min="0" max="100" value="50">
+          <span class="scale"><span>Defensief</span><span>Offensief</span></span>
+        </label>
+        <label>Reactie op marktrisico: <b id="sens-label">50</b>
+          <input type="range" name="market_risk_sensitivity" min="0" max="100" value="50">
+          <span class="scale"><span>Negeren</span><span>Sterk afschalen</span></span>
+        </label>
+        <label>Beleggingshorizon (jaren)
+          <input type="number" name="horizon_years" min="1" max="50" value="10">
+        </label>
+        <label>Te beleggen bedrag (€)
+          <input type="number" name="amount" min="0" step="100" value="10000">
+        </label>
+        <label>Max. gewicht per product (%)
+          <input type="number" name="max_position" min="5" max="100" value="25">
+        </label>
+        <label class="check"><input type="checkbox" name="allow_single_stocks" checked> Losse aandelen toestaan</label>
+        <label>Max. gewicht per los aandeel (%)
+          <input type="number" name="max_single_stock" min="1" max="50" value="8">
+        </label>
+        <label>Sectoren uitsluiten
+          <select name="excluded_sectors" multiple size="4" id="sector-select"></select>
+        </label>
+        <label class="check"><input type="checkbox" name="use_ai_sentiment" checked> AI-nieuwssentiment meewegen</label>
+        <div class="buttons">
+          <button type="submit" class="primary">Stel portefeuille samen</button>
+          <button type="button" id="explain-btn">AI-uitleg</button>
+        </div>
+      </form>
+
+      <div class="results">
+        <div id="portfolio-empty" class="card muted">Stel je profiel in en klik op <b>Stel portefeuille samen</b>.</div>
+        <div id="portfolio-result" hidden>
+          <div class="grid4">
+            <div class="card kpi"><h3>Profiel</h3><div id="p-label" class="big"></div><div id="p-shift" class="muted"></div></div>
+            <div class="card kpi"><h3>Verwacht rendement</h3><div id="p-ret" class="big"></div><div class="muted">indicatief, per jaar</div></div>
+            <div class="card kpi"><h3>Verwachte beweeglijkheid</h3><div id="p-vol" class="big"></div><div id="p-bad" class="muted"></div></div>
+            <div class="card kpi"><h3>Historisch (±3 jr)</h3><div id="p-dd" class="big"></div><div id="p-hist" class="muted"></div></div>
+          </div>
+          <div class="grid2">
+            <div class="card"><h3>Verdeling per categorie</h3><canvas id="mix-chart" height="180"></canvas><div id="mix-note" class="muted small"></div></div>
+            <div class="card"><h3>Backtest vs. MSCI World</h3><canvas id="backtest-chart" height="180"></canvas><p class="muted small">Met de huidige gewichten teruggerekend; geen garantie voor de toekomst.</p></div>
+          </div>
+          <div class="card">
+            <h3>Posities</h3>
+            <table id="positions-table"></table>
+          </div>
+          <div class="card">
+            <h3>Orderlijst voor DEGIRO <span class="muted small">(plaats deze zelf; gebruik limietorders)</span></h3>
+            <table id="orders-table"></table>
+            <div id="orders-summary" class="muted"></div>
+            <button type="button" id="orders-csv">Download als CSV</button>
+          </div>
+          <div class="card">
+            <h3>Stresstests</h3>
+            <table id="stress-table"></table>
+          </div>
+          <div class="card" id="explain-card" hidden>
+            <h3>AI-uitleg</h3>
+            <div id="explain-text" class="md"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TRENDS -->
+  <section id="tab-trends" class="tab">
+    <div class="card">
+      <div class="row"><h3>Trends per product</h3><button id="refresh-prices">Koersen verversen</button></div>
+      <table id="trends-table" class="sortable"></table>
+      <p class="muted small">Trend: koers t.o.v. 50- en 200-daags gemiddelde, golden cross (50d &gt; 200d) en 3-maands rendement. RSI &gt; 70 = mogelijk overgekocht, &lt; 30 = mogelijk oversold. Alle koersen omgerekend naar EUR.</p>
+    </div>
+  </section>
+
+  <!-- NIEUWS -->
+  <section id="tab-nieuws" class="tab">
+    <div class="card">
+      <div class="row"><h3>AI-nieuwsanalyse</h3><button id="analyze-btn" class="primary">Analyseer nieuws met AI</button></div>
+      <div id="analysis" class="muted">Nog niet uitgevoerd. De analyse leest de actuele koppen per product en schat sentiment en marktrisico in.</div>
+    </div>
+    <div class="card">
+      <div class="row"><h3>Laatste nieuws</h3>
+        <select id="news-filter"><option value="">Alles</option></select>
+      </div>
+      <div id="news-list">laden…</div>
+    </div>
+  </section>
+
+  <!-- DEGIRO -->
+  <section id="tab-degiro" class="tab">
+    <div class="card">
+      <h3>1. Importeer je DEGIRO-portefeuille</h3>
+      <p class="muted">In DEGIRO: <b>Portefeuille</b> → <b>Exporteren</b> → CSV. Je inloggegevens zijn niet nodig; de app plaatst geen orders voor je.</p>
+      <input type="file" id="csv-file" accept=".csv,text/csv">
+      <div id="import-result"></div>
+    </div>
+    <div class="card">
+      <h3>2. Herbalanceer naar je profiel</h3>
+      <p class="muted">Gebruikt het profiel van het tabblad Portefeuille. Kleine transacties worden overgeslagen om kosten te besparen.</p>
+      <label>Extra inleg (€) <input type="number" id="extra-cash" value="0" min="0" step="100"></label>
+      <label>Minimale transactie (€) <input type="number" id="min-trade" value="150" min="0" step="50"></label>
+      <button id="rebalance-btn" class="primary">Bereken herbalancering</button>
+      <div id="rebalance-result"></div>
+    </div>
+  </section>
+
+  <!-- CHAT -->
+  <section id="tab-chat" class="tab">
+    <div class="card chat">
+      <h3>Vraag de AI</h3>
+      <p class="muted small">De AI krijgt het actuele marktregime, trends, nieuwsanalyse en je voorgestelde portefeuille mee als context.</p>
+      <div id="chat-log"></div>
+      <form id="chat-form" class="row">
+        <input id="chat-input" placeholder="Bijv. ‘Waarom zit er goud in mijn portefeuille?’ of ‘Hoe kwetsbaar ben ik voor een renteschok?’" autocomplete="off">
+        <button class="primary">Vraag</button>
+      </form>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <b>Let op:</b> deze app geeft informatie en voorbeelden, geen persoonlijk financieel advies. Beleggen brengt risico's met zich mee; je kunt (een deel van) je inleg verliezen. Resultaten uit het verleden bieden geen garantie voor de toekomst. Controleer producten, kosten en koersen altijd zelf in DEGIRO voordat je een order plaatst.
+</footer>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

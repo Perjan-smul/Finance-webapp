@@ -1,0 +1,99 @@
+# AI Beleggingsassistent voor DEGIRO
+
+Een webapp die met AI (Claude) **nieuws volgt**, **trends analyseert** en **portefeuilles samenstelt** op basis van jouw voorkeur voor **defensief of offensief beleggen** en het actuele **marktrisico**. De app maakt een concrete orderlijst die je zelf in DEGIRO uitvoert.
+
+> ⚠️ Deze app geeft informatie, geen persoonlijk financieel advies. Beleggen brengt risico's met zich mee. Controleer producten, kosten en koersen altijd zelf voordat je een order plaatst.
+
+## Wat doet de app?
+
+| Onderdeel | Wat het doet |
+|---|---|
+| **Markt** | Marktstress-meter (0–100): trend van de wereldindex, volatiliteit t.o.v. het verleden, daling vanaf de top en (met AI) het risico uit het nieuws. |
+| **Portefeuille** | Profiel instellen (defensief ↔ offensief, horizon, reactie op marktrisico, uitsluitingen) → portefeuillevoorstel met verwacht rendement/risico, backtest, stresstests en een **orderlijst in hele stukken** voor DEGIRO (ook als CSV). Optioneel een **AI-uitleg** van Claude. |
+| **Trends** | Per product: rendement 1/3/12 maanden, 50/200-daags gemiddelde, golden cross, RSI, volatiliteit, max. daling — sorteerbaar, alles in EUR. |
+| **Nieuws & AI** | Actuele koppen per product en voor de markt (Google News RSS). Claude beoordeelt sentiment per product, het algemene marktrisico en de belangrijkste thema's. |
+| **DEGIRO & herbalanceren** | Importeer de **Portefeuille-CSV** uit DEGIRO en krijg koop-/verkooporders om naar je profiel te gaan. De app houdt bestaande posities waar mogelijk aan (minder omzet en kosten). |
+| **Vraag de AI** | Stel vragen over je portefeuille en de markt; Claude krijgt marktregime, trends, nieuwsanalyse en je voorstel als context. |
+
+### Hoe de portefeuille wordt samengesteld
+
+1. **Strategische mix** uit je profiel: van zeer defensief (±25% aandelen, veel obligaties, goud, geldmarkt) tot zeer offensief (±95% aandelen). Een korte horizon maakt het profiel automatisch voorzichtiger.
+2. **Tactische bijsturing**: bij verhoogde marktstress schuift een deel van aandelen/vastgoed naar geldmarkt, obligaties en goud — hoeveel bepaal je zelf met de schuif *Reactie op marktrisico*.
+3. **Productkeuze en weging** met mean-variance-optimalisatie binnen de categorieën. Het verwachte rendement combineert een voorzichtige basis per categorie met momentum (zwaarder bij offensief), trend, stijlvoorkeur (offensief → groei, defensief → defensieve kwaliteit) en het AI-sentiment uit het nieuws.
+4. **Praktische regels**: maximaal gewicht per product en per los aandeel, een plafond voor losse aandelen in totaal, geen mini-posities (transactiekosten) en geen producten waarvan één stuk al te duur is.
+
+### Waarom geen automatisch handelen in DEGIRO?
+
+DEGIRO biedt **geen officiële API** voor particulieren. Onofficiële koppelingen vragen om je inloggegevens (en 2FA) en kunnen in strijd zijn met de voorwaarden. Daarom werkt deze app met de **CSV-export** en een **orderlijst** die je zelf plaatst. Je account blijft dus volledig van jou.
+
+## Installatie
+
+Vereist: Python 3.11 of nieuwer.
+
+```bash
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+cp .env.example .env             # vul ANTHROPIC_API_KEY in
+uvicorn app.main:app --reload
+```
+
+Open daarna <http://localhost:8000>.
+
+**AI-sleutel:** maak een API-sleutel aan in de [Claude Console](https://console.anthropic.com) en zet die in `.env` als `ANTHROPIC_API_KEY`. Zonder sleutel werkt alles behalve de AI-functies (nieuwsanalyse, uitleg en vraagbaak). Standaardmodel: `claude-opus-5-5` (instelbaar via `CLAUDE_MODEL`).
+
+**Offline of demo:** met `DEMO_MODE=true` gebruikt de app synthetische koersen en nieuws.
+
+### DEGIRO-portefeuille exporteren
+
+In de DEGIRO-webtrader: **Portefeuille** → **Exporteren** → **CSV**. Upload dat bestand op het tabblad *DEGIRO & herbalanceren*. Producten die niet in het universum staan, laat de app bij herbalanceren met rust.
+
+## Configuratie
+
+| Variabele | Standaard | Betekenis |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | – | Sleutel voor Claude |
+| `CLAUDE_MODEL` | `claude-opus-5-5` | Claude-model |
+| `AI_ENABLED` | `true` | AI-functies aan/uit |
+| `DEMO_MODE` | `false` | Synthetische data |
+| `NEWS_LANGUAGE` | `nl` | `nl` of `en` |
+| `RISK_FREE_RATE` | `0.025` | Risicovrije rente voor de Sharpe-ratio |
+| `PRICE_HISTORY_PERIOD` | `3y` | Koershistorie |
+
+### Beleggingsuniversum aanpassen
+
+De producten staan in [`app/data/universe.json`](app/data/universe.json): brede ETF's (MSCI World, All-World, S&P 500, Euro Stoxx 50, opkomende markten, Nasdaq 100, high dividend), obligatie-ETF's, vastgoed, goud, geldmarkt en een aantal NL/VS-aandelen. Voeg producten toe met hun Yahoo Finance-ticker en ISIN. Controleer zelf of een product bij DEGIRO verhandelbaar is (en of het in de kernselectie valt).
+
+## Architectuur
+
+```
+app/
+  main.py           FastAPI-endpoints + statische frontend
+  market.py         Koersen via Yahoo Finance (yfinance), omgerekend naar EUR, met cache/demo-fallback
+  news.py           Nieuws via Google News RSS (per product + algemeen)
+  analytics.py      Trendindicatoren, marktregime, risicomaatstaven, stresstests
+  portfolio.py      Profiel → strategische/tactische mix → optimalisatie → orders / herbalancering
+  ai.py             Claude: nieuwsanalyse (structured output), portefeuille-uitleg, vraagbaak
+  degiro_import.py  Parser voor de DEGIRO Portefeuille-CSV (NL/EN)
+  data/universe.json
+static/             HTML/CSS/JS-frontend (Chart.js)
+tests/              pytest (offline, zonder AI-kosten)
+```
+
+API-documentatie (Swagger) staat op <http://localhost:8000/docs> zodra de server draait.
+
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+
+De tests draaien offline op demo-data; de AI-aanroepen worden gesimuleerd.
+
+## Beperkingen
+
+- Koersen van Yahoo Finance zijn gratis maar onofficieel en soms vertraagd of tijdelijk niet beschikbaar (de app valt dan terug op de cache).
+- Verwachte rendementen zijn grove schattingen; backtests met de huidige gewichten kijken achteruit en voorspellen niets.
+- Belasting (box 3), dividendbelasting, transactiekosten en valutakosten worden niet meegerekend.
+- AI-analyses kunnen fouten bevatten. Gebruik ze als tweede mening, niet als beslissing.

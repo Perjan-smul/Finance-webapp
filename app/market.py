@@ -1,0 +1,117 @@
+"""Koersdata ophalen (Yahoo Finance via yfinance), omrekenen naar EUR en cachen.
+
+In DEMO_MODE (of als de download mislukt) worden synthetische koersen gegenereerd,
+zodat de app altijd bruikbaar blijft.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+
+import numpy as np
+import pandas as pd
+
+from . import config
+from .universe import load_universe
+
+log = logging.getLogger(__name__)
+
+_lock = threading.Lock()
+_cache: dict[str, tuple[float, pd.DataFrame, str]] = {}
+
+
+def _cache_file():
+    config.CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    return config.CACHE_DIR / "prices_eur.pkl"
+
+
+def _download(tickers: list[str], period: str) -> pd.DataFrame:
+    import yfinance as yf  # lazy import: niet nodig in demo-modus
+
+    data = yf.download(tickers, period=period, auto_adjust=True, progress=False, threads=True)
+    if data is None or data.empty:
+        raise RuntimeError("Geen koersdata ontvangen van Yahoo Finance")
+    close = data["Close"] if isinstance(data.columns, pd.MultiIndex) else data[["Close"]]
+    if not isinstance(data.columns, pd.MultiIndex):
+        close.columns = tickers
+    close.index = pd.to_datetime(close.index).tz_localize(None).normalize()
+    return close.sort_index()
+
+
+def synthetic_prices(tickers: list[str], days: int = 756, seed: int = 7) -> pd.DataFrame:
+    """Realistisch ogende koersreeksen (GBM met correlatie) voor demo's en tests."""
+    universe = load_universe()
+    rng = np.random.default_rng(seed)
+    idx = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=days)
+    params = {
+        "equity": (0.08, 0.18),
+        "bonds": (0.02, 0.05),
+        "real_estate": (0.05, 0.20),
+        "gold": (0.06, 0.15),
+        "cash": (0.025, 0.003),
+    }
+    market = rng.normal(0, 1, days)
+    out = {}
+    for t in tickers:
+        inst = universe.get(t)
+        mu, vol = params.get(inst.asset_class if inst else "equity", (0.07, 0.2))
+        if inst and inst.type == "Aandeel":
+            vol *= 1.6
+            mu += rng.normal(0.02, 0.06)
+        beta = {"equity": 0.85, "real_estate": 0.6, "bonds": -0.1, "gold": 0.05, "cash": 0.0}.get(
+            inst.asset_class if inst else "equity", 0.8
+        )
+        idio = rng.normal(0, 1, days)
+        shocks = beta * market + np.sqrt(max(1 - beta**2, 0.05)) * idio
+        daily = mu / config.TRADING_DAYS - 0.5 * (vol**2) / config.TRADING_DAYS + vol / np.sqrt(config.TRADING_DAYS) * shocks
+        out[t] = 100 * np.exp(np.cumsum(daily))
+    return pd.DataFrame(out, index=idx)
+
+
+def _to_eur(prices: pd.DataFrame, fx: pd.DataFrame) -> pd.DataFrame:
+    universe = load_universe()
+    eur = prices.copy()
+    for inst in universe.instruments:
+        if inst.currency == "EUR" or inst.ticker not in eur.columns:
+            continue
+        fx_ticker = universe.fx.get(inst.currency)
+        if fx_ticker and fx_ticker in fx.columns:
+            rate = fx[fx_ticker].reindex(eur.index).ffill().bfill()
+            eur[inst.ticker] = eur[inst.ticker] / rate  # bv. USD-koers / (USD per EUR)
+    return eur
+
+
+def get_prices(force_refresh: bool = False) -> tuple[pd.DataFrame, str]:
+    """Geeft (dagelijkse slotkoersen in EUR, bron) terug voor het hele universum."""
+    universe = load_universe()
+    key = "prices"
+    with _lock:
+        hit = _cache.get(key)
+        if hit and not force_refresh and time.time() - hit[0] < config.PRICE_CACHE_TTL:
+            return hit[1], hit[2]
+
+        tickers = universe.tickers
+        if config.DEMO_MODE:
+            prices, source = synthetic_prices(tickers), "demo"
+        else:
+            try:
+                fx_tickers = list(universe.fx.values())
+                raw = _download(tickers + fx_tickers, config.PRICE_HISTORY_PERIOD)
+                fx = raw[[c for c in fx_tickers if c in raw.columns]]
+                prices = _to_eur(raw[[c for c in tickers if c in raw.columns]], fx)
+                source = "yahoo"
+                prices.to_pickle(_cache_file())
+            except Exception as exc:  # netwerk, rate-limit, ...
+                log.warning("Koersdownload mislukt (%s); val terug op cache of demo-data", exc)
+                if _cache_file().exists():
+                    prices, source = pd.read_pickle(_cache_file()), "cache"
+                else:
+                    prices, source = synthetic_prices(tickers), "demo"
+
+        # Verschillende beurzen hebben verschillende handelsdagen; vul gaten op.
+        prices = prices.ffill().dropna(how="all")
+        prices = prices.loc[:, prices.notna().sum() > 60].bfill()
+        _cache[key] = (time.time(), prices, source)
+        return prices, source

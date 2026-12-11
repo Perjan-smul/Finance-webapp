@@ -287,10 +287,10 @@ def advice(
     # Orders
     if holdings:
         reb = rebalance(prices, target, {t: q for t, q in holdings.items() if t in prices.columns}, cash,
-                        min_trade_eur=150, max_fixed_cost_pct=profile.max_fixed_cost_pct)
+                        min_trade_eur=150, max_fixed_cost_pct=profile.max_fixed_cost_pct, account_type=profile.account_type)
         orders, fees, spread = reb["orders"], reb["fees"], reb["spread_costs"]
     else:
-        orders, fees, spread = _diff_orders(prices, current, target, total, profile.max_fixed_cost_pct)
+        orders, fees, spread = _diff_orders(prices, current, target, total, profile.max_fixed_cost_pct, profile.account_type)
 
     exp_before = _expected_return(prices, current, profile)
     exp_after = _expected_return(prices, target, profile)
@@ -344,21 +344,23 @@ def _expected_return(prices: pd.DataFrame, weights: dict[str, float], profile: P
     return total
 
 
-def _diff_orders(prices, current, target, total, max_fixed_cost_pct):
+def _diff_orders(prices, current, target, total, max_fixed_cost_pct, account_type="standaard"):
     universe = load_universe()
     orders, fees, spread = [], 0.0, 0.0
-    for t in sorted(set(current) | set(target)):
-        if t not in prices.columns:
-            continue
+    free_budget = costs.monthly_min_activity(total, account_type)  # pensioenrekening: al betaald
+    diffs = {t: (target.get(t, 0.0) - current.get(t, 0.0)) * total for t in set(current) | set(target) if t in prices.columns}
+    for t in sorted(diffs, key=lambda k: -abs(diffs[k])):
         inst = universe.get(t)
-        diff = (target.get(t, 0.0) - current.get(t, 0.0)) * total
-        if abs(diff) < max(150, costs.fixed_fee(inst, abs(diff)) / (max_fixed_cost_pct / 100)):
+        diff = diffs[t]
+        fee = costs.fixed_fee(inst, abs(diff))
+        if abs(diff) < max(150, max(0.0, fee - free_budget) / (max_fixed_cost_pct / 100)):
             continue
         price = float(prices[t].iloc[-1])
         qty = math.floor(abs(diff) / price)
         if qty == 0:
             continue
         c = costs.order_cost(inst, qty * price)
+        free_budget = max(0.0, free_budget - fee)
         fees += c["cash"]
         spread += c["spread"]
         orders.append({"ticker": t, "isin": inst.isin, "name": inst.name, "exchange": inst.exchange,

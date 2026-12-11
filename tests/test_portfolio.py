@@ -147,9 +147,9 @@ def test_core_selection_is_cheaper(monkeypatch):
     fees = dict(costs.load_fees())
     fees["core_selection"] = {**fees["core_selection"], "isins": [inst.isin]}
     monkeypatch.setattr(costs, "load_fees", lambda: fees)
-    assert costs.fixed_fee(inst, 2_000) < normal
-    # onder het minimumbedrag geldt het gewone tarief
-    assert costs.fixed_fee(inst, 100) == normal
+    # Kernselectie: € 0 commissie + € 1 handlingskosten (tarievenoverzicht 29-10-2026)
+    assert costs.fixed_fee(inst, 2_000) == 1.0 < normal
+    assert costs.fixed_fee(inst, 100) == 1.0
 
 
 def test_net_return_below_gross_and_costs_reported(prices):

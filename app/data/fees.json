@@ -1,17 +1,37 @@
 {
-  "_note": "Kostenmodel voor DEGIRO. Bedragen zijn schattingen op basis van het publieke tarievenoverzicht; controleer de actuele tarieven in DEGIRO en pas ze hier aan.",
-  "source": "DEGIRO Tarievenoverzicht (schatting, controleer zelf)",
-  "order_fees": {
-    "Euronext Amsterdam": {"fixed": 3.00, "pct": 0.0},
-    "Xetra": {"fixed": 4.90, "pct": 0.0},
-    "NYSE": {"fixed": 2.00, "pct": 0.0},
-    "NASDAQ": {"fixed": 2.00, "pct": 0.0},
-    "default": {"fixed": 4.90, "pct": 0.0}
+  "_note": "Kostenmodel voor DEGIRO, overgenomen uit de officiële tarievenoverzichten (Basic/Active/Trader en Pensioen/Pensioen plus, beide geldig vanaf 29-10-2026). De orderkosten zijn voor beide rekeningsoorten gelijk; de vaste kosten per maand/jaar verschillen. Controleer bij een nieuwe versie van het tarievenoverzicht of dit nog klopt. Spreads zijn schattingen (geen DEGIRO-tarief).",
+  "source": "DEGIRO Tarievenoverzicht, tarieven vanaf 29-10-2026",
+  "documents": {
+    "standaard": "https://www.degiro.nl/data/pdf/Tarievenoverzicht.pdf",
+    "pensioen": "https://www.degiro.nl/data/pdf/Tarievenoverzicht_DEGIRO_Pensioenrekening.pdf"
+  },
+  "handling_fee": 1.00,
+  "_handling_note": "Handlingskosten € 1,00 per order voor alle producten, behalve aandelen via Tradegate.",
+  "handling_exempt": [{"type": "Aandeel", "exchange": "Tradegate"}],
+  "commission": {
+    "Aandeel": {
+      "Euronext Amsterdam": 2.00,
+      "Euronext Brussel": 2.00,
+      "NASDAQ": 1.00,
+      "NYSE": 1.00,
+      "NYSE Arca": 1.00,
+      "Xetra": 3.90,
+      "Euronext Parijs": 3.90,
+      "London Stock Exchange": 3.90,
+      "Swiss Stock Exchange": 3.90,
+      "Tradegate": 3.90,
+      "Börse Frankfurt": 5.00,
+      "default": 3.90
+    },
+    "tracker": {
+      "_note": "ETF's, ETN's en ETC's op alle beurzen buiten de kernselectie",
+      "default": 2.00
+    },
+    "Obligatie": {"default": 2.00}
   },
   "core_selection": {
-    "fixed": 1.00,
-    "pct": 0.0,
-    "min_order_eur": 1000,
+    "_note": "ETF Kernselectie: € 0,00 commissie (+ € 1,00 handlingskosten), alleen via de notering op Tradegate. Voeg hier de ISIN's toe van ETF's die in jouw kernselectie zitten en die je via Tradegate koopt.",
+    "commission": 0.00,
     "isins": []
   },
   "fx_fee_pct": 0.25,
@@ -21,5 +41,30 @@
     "Aandeel": 0.05,
     "cash": 0.02
   },
-  "annual_connectivity_fee_per_exchange": 0.0
+  "accounts": {
+    "standaard": {
+      "label": "Basic / Active / Trader",
+      "connectivity": {
+        "_note": "€ 2,50 per beurs per kalenderjaar, max. 0,25% van de accountwaarde per beurs",
+        "per_exchange_per_year": 2.50,
+        "max_pct_per_exchange": 0.25
+      },
+      "min_activity_pct_per_year": 0.0
+    },
+    "pensioen": {
+      "label": "Pensioen / Pensioen plus",
+      "connectivity": {
+        "_note": "€ 1,00 per beurs per maand, max. € 5,00 per maand en max. 0,1% van de portefeuillewaarde",
+        "per_exchange_per_month": 1.00,
+        "max_per_month": 5.00,
+        "max_pct_per_month": 0.10
+      },
+      "min_activity_pct_per_year": 0.20,
+      "_min_activity_note": "Iedere maand minimaal 0,0166% van de totale waarde aan transactiekosten (0,20% per jaar). Echte transactiekosten (commissie + handling) tellen daarvoor mee."
+    }
+  },
+  "connectivity_exempt_exchanges": ["Euronext Amsterdam", "Euronext Brussel", "Tradegate"],
+  "custody_fees": {
+    "_note": "Xetra-Gold: bewaarloon 0,025% per maand excl. btw (≈ 0,36% per jaar incl. 21% btw); zit in de 'ter' van 4GLD.DE in universe.json."
+  }
 }

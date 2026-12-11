@@ -79,15 +79,19 @@ Alle rendementen in de app zijn **netto na kosten**. Het kostenmodel ([`app/cost
 
 | Kostensoort | Hoe meegenomen |
 |---|---|
-| **Orderkosten** per transactie (per beurs; lager voor kernselectie-ETF's) | Op elke order in de orderlijst en herbalancering. Een positie moet zo groot zijn dat de vaste kosten niet meer dan *Max. vaste orderkosten per positie* (standaard 1%) bedragen, dus bij € 3 minimaal € 300. |
+| **Orderkosten**: commissie + € 1 handlingskosten. Aandelen Amsterdam/Brussel € 2 + € 1, VS € 1 + € 1, Xetra € 3,90 + € 1; ETF's/ETC's op elke beurs € 2 + € 1, kernselectie-ETF's (via Tradegate) € 0 + € 1 | Op elke order in de orderlijst en herbalancering. Een positie moet zo groot zijn dat de vaste kosten niet meer dan *Max. vaste orderkosten per positie* (standaard 1%) bedragen, dus bij € 3 minimaal € 300. |
 | **Valutakosten** (AutoFX) bij producten in dollars | Als % van de orderwaarde. |
 | **Spread** (verschil tussen bied- en laatkoers) | Als impliciete kosten: de halve spread per transactie. |
 | **Lopende fondskosten (TER)** | Gaan jaarlijks van het verwachte rendement af, en dagelijks van de backtest. |
 | **Herbalanceren** en **verkopen aan het eind** | Geschat en uitgesmeerd over je beleggingshorizon. |
+| **Aansluitingskosten** per buitenlandse beurs (Amsterdam, Brussel en kernselectie gratis) | Gewone rekening: € 2,50 per beurs per jaar. Pensioenrekening: € 1 per beurs per maand, max. € 5 per maand. Aanname: je betaalt voor elke beurs waarop je een positie hebt. |
+| **Minimale activiteitskosten** (alleen pensioenrekening) | 0,20% per jaar (0,0166% per maand) van de waarde; je echte transactiekosten tellen mee. Het deel dat niet door orders wordt gebruikt, telt mee in de kostendruk. Bij herbalanceren worden orders binnen het maandbudget niet als "te duur" overgeslagen, omdat ze niets extra kosten. |
 
 De optimizer houdt hier zelf rekening mee: goedkopere ETF's en producten zonder valutakosten krijgen bij verder gelijke kenmerken de voorkeur, en bij een korte horizon wegen aan- en verkoopkosten zwaarder. Bij herbalanceren worden transacties overgeslagen die meer kosten dan ze opleveren.
 
-**De tarieven zijn schattingen.** Controleer het actuele *Tarievenoverzicht* van DEGIRO en pas [`app/data/fees.json`](app/data/fees.json) aan. Zet de ISIN's van ETF's die in jouw kernselectie vallen onder `core_selection.isins`, dan rekent de app met het lagere tarief. Controleer ook de TER per product in `universe.json`.
+Kies in het profiel je **rekeningsoort** (Basic/Active/Trader of Pensioen). De orderkosten zijn gelijk, de vaste kosten verschillen.
+
+De tarieven komen uit de officiële DEGIRO-tarievenoverzichten ([gewone rekening](https://www.degiro.nl/data/pdf/Tarievenoverzicht.pdf), [pensioenrekening](https://www.degiro.nl/data/pdf/Tarievenoverzicht_DEGIRO_Pensioenrekening.pdf)), geldig vanaf 29-10-2026, en staan in [`app/data/fees.json`](app/data/fees.json). Spreads zijn schattingen. De kernselectie-ETF's zitten niet in het tarievenoverzicht: zet de ISIN's van ETF's die je via Tradegate in de kernselectie koopt onder `core_selection.isins`. Controleer ook de TER per product in `universe.json` (voor Xetra-Gold is dat het DEGIRO-bewaarloon van 0,025% per maand + btw).
 
 ### Waarom geen automatisch handelen in DEGIRO?
 

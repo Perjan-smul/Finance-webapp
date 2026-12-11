@@ -9,6 +9,8 @@ Stappen:
 
 from __future__ import annotations
 
+from typing import Literal
+
 import math
 
 import numpy as np
@@ -39,6 +41,9 @@ class Profile(BaseModel):
     amount: float = Field(10_000, ge=0)
     use_ai_sentiment: bool = True
     use_valuation: bool = Field(True, description="Verwacht rendement bijstellen op basis van de CAPE-ratio")
+    account_type: Literal["standaard", "pensioen"] = Field(
+        "standaard", description="DEGIRO-rekening: standaard (Basic/Active/Trader) of pensioen (vaste kosten verschillen)"
+    )
 
 
 # Ankerpunten voor de strategische mix (defensief, neutraal, offensief)
@@ -396,7 +401,7 @@ def build_portfolio(
     gross_ret = float(sum(weights[t] * (mu[t] - why[t]["kosten_bijdrage"]) for t in tickers))
     exp_vol = float(math.sqrt(w @ cov @ w)) if tickers else 0.0
     orders = build_orders(weights, prices, profile.amount)
-    cost_info = costs.portfolio_costs(weights, profile.amount, profile.horizon_years, orders["orders"])
+    cost_info = costs.portfolio_costs(weights, profile.amount, profile.horizon_years, orders["orders"], profile.account_type)
     exp_ret = gross_ret - cost_info["annual_drag"]
     h = cost_info["horizon_years"]
     cost_info["horizon_cost_eur"] = round(profile.amount * ((1 + gross_ret) ** h - (1 + exp_ret) ** h), 2)
@@ -462,35 +467,46 @@ def rebalance(
     extra_cash: float = 0.0,
     min_trade_eur: float = 150.0,
     max_fixed_cost_pct: float = 1.0,
+    account_type: str = "standaard",
 ) -> dict:
     """Bereken koop-/verkooporders om van de huidige naar de doelportefeuille te gaan.
 
     Transacties waarbij de vaste kosten meer dan max_fixed_cost_pct van het orderbedrag zijn,
-    worden overgeslagen: die kosten meer dan ze opleveren.
+    worden overgeslagen: die kosten meer dan ze opleveren. Bij een pensioenrekening tellen
+    vaste kosten binnen het maandelijkse minimum (0,0166% van de waarde) niet mee.
     """
     universe = load_universe()
     current_values = {t: q * float(prices[t].iloc[-1]) for t, q in holdings.items() if t in prices.columns}
     total = sum(current_values.values()) + cash + extra_cash
-    orders = []
-    for t in sorted(set(target_weights) | set(current_values)):
-        inst = universe.get(t)
-        price = float(prices[t].iloc[-1])
+    # Pensioenrekening: je betaalt elke maand sowieso een minimum aan transactiekosten. Orders
+    # binnen dat budget kosten dus niets extra en worden niet als 'te duur' overgeslagen.
+    free_budget = costs.monthly_min_activity(total, account_type)
+    candidates = []
+    for t in set(target_weights) | set(current_values):
         cur = current_values.get(t, 0.0)
         tgt = total * target_weights.get(t, 0.0)
-        diff = tgt - cur
-        min_trade = max(min_trade_eur, costs.fixed_fee(inst, abs(diff)) / (max_fixed_cost_pct / 100))
+        candidates.append((t, cur, tgt, tgt - cur))
+    candidates.sort(key=lambda c: -abs(c[3]))  # grootste aanpassingen eerst het gratis budget
+    orders = []
+    for t, cur, tgt, diff in candidates:
+        inst = universe.get(t)
+        price = float(prices[t].iloc[-1])
+        fee = costs.fixed_fee(inst, abs(diff))
+        marginal_fee = max(0.0, fee - free_budget)
+        min_trade = max(min_trade_eur, marginal_fee / (max_fixed_cost_pct / 100))
         selling_all = diff < 0 and tgt == 0
         if abs(diff) < min_trade and not (selling_all and cur > 0):
             continue
         if diff > 0:  # bij kopen gaan de kosten van het beschikbare bedrag af
-            qty = math.floor((diff - costs.fixed_fee(inst, diff)) / (price * (1 + costs.proportional_fee_pct(inst))))
+            qty = math.floor((diff - fee) / (price * (1 + costs.proportional_fee_pct(inst))))
         else:
             # verkopen: afronden naar het dichtstbijzijnde hele stuk (bij dure stukken anders vaak 0)
             qty = min(int(round(abs(diff) / price)), int(holdings.get(t, 0)))
         if selling_all:
             qty = int(round(holdings[t]))  # volledige positie verkopen
-        if qty == 0:
+        if qty <= 0:
             continue
+        free_budget = max(0.0, free_budget - fee)
         orders.append(
             {
                 "ticker": t,
@@ -530,7 +546,12 @@ def rebalance(
     buys = sum(o["value_eur"] for o in orders if o["action"] == "KOOP")
     fees = sum(o["costs"]["cash"] for o in orders)
     spread = sum(o["costs"]["spread"] for o in orders)
+    monthly_min = costs.monthly_min_activity(total, account_type)
+    fixed_fees = sum(o["costs"]["fixed"] for o in orders)
     return {
+        "account_type": account_type,
+        "min_activity_month": round(monthly_min, 2),
+        "min_activity_used": round(min(fixed_fees, monthly_min), 2),
         "total_value": round(total, 2),
         "orders": orders,
         "sell_total": round(sells, 2),

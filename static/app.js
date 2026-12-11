@@ -221,6 +221,7 @@ function readProfile() {
     allow_single_stocks: form.allow_single_stocks.checked,
     use_ai_sentiment: form.use_ai_sentiment.checked,
     use_valuation: form.use_valuation.checked,
+    account_type: form.account_type.value,
     excluded_sectors: [...form.excluded_sectors.selectedOptions].map((o) => o.value),
   };
   localStorage.setItem("profile", JSON.stringify(p));
@@ -240,6 +241,7 @@ function restoreProfile() {
   form.allow_single_stocks.checked = p.allow_single_stocks;
   form.use_ai_sentiment.checked = p.use_ai_sentiment;
   if (p.use_valuation !== undefined) form.use_valuation.checked = p.use_valuation;
+  if (p.account_type) form.account_type.value = p.account_type;
   [...form.excluded_sectors.options].forEach((o) => (o.selected = p.excluded_sectors.includes(o.value)));
   form.risk_appetite.dispatchEvent(new Event("input"));
   form.market_risk_sensitivity.dispatchEvent(new Event("input"));
@@ -282,9 +284,13 @@ function renderProposal(p) {
     item("Eenmalig bij aankoop", eur(c.entry.total), `${pct(c.entry.pct, 2)} · orderkosten ${eur(c.entry.fixed)} · valuta ${eur(c.entry.fx)} · spread ${eur(c.entry.spread)}`),
     item("Lopende fondskosten (TER)", `${pct(c.ter_weighted, 2)} per jaar`, `≈ ${eur(c.ter_eur_per_year)} per jaar, gaat van het rendement af`),
     item("Herbalanceren (schatting)", `${eur(c.annual_rebalance_estimate)} per jaar`, `+ verkoop aan het eind ≈ ${eur(c.exit_estimate)}`),
+    item("Vaste rekeningkosten", `${eur(c.annual_connectivity + c.min_activity.topup_per_year)} per jaar`,
+      `${esc(c.account_label)} · aansluitingskosten buitenlandse beurzen ${eur(c.annual_connectivity)}` +
+      (c.min_activity.pct_per_year > 0 ? ` · minimale activiteitskosten ${pct(c.min_activity.pct_per_year, 2)} = ${eur(c.min_activity.per_year)}/jr, waarvan ${eur(c.min_activity.topup_per_year)} niet door orders gebruikt` : "")),
     item(`Kosteneffect over ${c.horizon_years} jaar`, eur(c.horizon_cost_eur), `minder eindvermogen t.o.v. zonder kosten`),
   ].join("");
-  $("#costs-note").textContent = `Totale kostendruk ≈ ${pct(c.annual_drag, 2)} per jaar (TER + aan- en verkoopkosten uitgesmeerd over je horizon + herbalanceren). Tarieven: ${c.source}. Pas ze aan in app/data/fees.json.`;
+  $("#costs-note").textContent = `Totale kostendruk ≈ ${pct(c.annual_drag, 2)} per jaar (TER + aan- en verkoopkosten uitgesmeerd over je horizon + herbalanceren + vaste rekeningkosten). Orderkosten: commissie + € 1 handlingskosten. Tarieven: ${c.source}; aan te passen in app/data/fees.json.` +
+    (c.min_activity.pct_per_year > 0 ? ` Pensioenrekening: je betaalt elke maand minimaal ${eur(c.min_activity.per_month)} aan transactiekosten; orders tot dat bedrag kosten dus niets extra.` : "");
 
   const classes = Object.keys(p.realized_mix);
   chart("mix-chart", {
@@ -522,7 +528,7 @@ $("#rebalance-btn").addEventListener("click", async (e) => {
     });
     $("#rebalance-result").innerHTML = `
       <p>Totaal vermogen (binnen universum + cash): <b>${eur(r.total_value)}</b> · verkopen ${eur(r.sell_total)} · kopen ${eur(r.buy_total)} · cash daarna ${eur(r.cash_after)}</p>
-      <p>Kosten van deze herbalancering: <b>${eur(r.fees)}</b> order- en valutakosten + ${eur(r.spread_costs)} spread = <b>${pct(r.costs_pct, 2)}</b> van je vermogen. Transacties waarbij de vaste kosten meer dan ${esc(readProfile().max_fixed_cost_pct)}% van het orderbedrag zijn, zijn overgeslagen.</p>
+      <p>Kosten van deze herbalancering: <b>${eur(r.fees)}</b> order- en valutakosten + ${eur(r.spread_costs)} spread = <b>${pct(r.costs_pct, 2)}</b> van je vermogen. Transacties waarbij de vaste kosten meer dan ${esc(readProfile().max_fixed_cost_pct)}% van het orderbedrag zijn, zijn overgeslagen.${r.min_activity_month > 0 ? ` Pensioenrekening: deze maand betaal je sowieso ${eur(r.min_activity_month)} aan minimale transactiekosten; deze orders gebruiken daarvan ${eur(r.min_activity_used)}, dus kleine orders binnen dat budget kosten niets extra.` : ""}</p>
       <table><tr><th>Actie</th><th>Product</th><th>ISIN</th><th class="num">Aantal</th><th class="num">Bedrag</th><th class="num">Kosten</th><th class="num">Nu</th><th class="num">Doel</th></tr>
       ${r.orders.map((o) => `<tr><td><span class="tag ${o.action === "KOOP" ? "up" : "down"}">${esc(o.action)}</span></td><td>${esc(o.name)}</td><td>${esc(o.isin)}</td><td class="num"><b>${o.quantity}</b></td><td class="num">${eur(o.value_eur)}</td><td class="num">${eur(o.costs.total)}</td><td class="num">${pct(o.current_weight)}</td><td class="num">${pct(o.target_weight)}</td></tr>`).join("") || `<tr><td colspan="8" class="muted">Geen transacties nodig.</td></tr>`}
       </table>

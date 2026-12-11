@@ -163,6 +163,7 @@ function readProfile() {
     amount: +form.amount.value,
     max_position: +form.max_position.value / 100,
     max_single_stock: +form.max_single_stock.value / 100,
+    max_fixed_cost_pct: +form.max_fixed_cost_pct.value,
     allow_single_stocks: form.allow_single_stocks.checked,
     use_ai_sentiment: form.use_ai_sentiment.checked,
     excluded_sectors: [...form.excluded_sectors.selectedOptions].map((o) => o.value),
@@ -180,6 +181,7 @@ function restoreProfile() {
   form.amount.value = p.amount;
   form.max_position.value = Math.round(p.max_position * 100);
   form.max_single_stock.value = Math.round(p.max_single_stock * 100);
+  if (p.max_fixed_cost_pct) form.max_fixed_cost_pct.value = p.max_fixed_cost_pct;
   form.allow_single_stocks.checked = p.allow_single_stocks;
   form.use_ai_sentiment.checked = p.use_ai_sentiment;
   [...form.excluded_sectors.options].forEach((o) => (o.selected = p.excluded_sectors.includes(o.value)));
@@ -211,10 +213,21 @@ function renderProposal(p) {
     ? `Marktrisico ${p.regime.label.toLowerCase()}: ${pct(p.tactical_shift)} uit aandelen geschoven`
     : `Marktrisico ${p.regime.label.toLowerCase()}: geen tactische aanpassing`;
   $("#p-ret").textContent = pct(p.expected.return);
+  $("#p-ret-gross").textContent = `bruto ${pct(p.expected.return_gross)} − kosten ${pct(p.costs.annual_drag, 2)} per jaar`;
   $("#p-vol").textContent = pct(p.expected.volatility);
   $("#p-bad").textContent = `Slecht jaar (1 op 20): ${pct(p.expected.bad_year_95)}`;
   $("#p-dd").innerHTML = signPct(p.historical.max_drawdown);
-  $("#p-hist").textContent = `grootste daling · rendement ${pct(p.historical.expected_return_hist)}/jr · beta ${num(p.historical.beta)}`;
+  $("#p-hist").textContent = `grootste daling · rendement ${pct(p.historical.expected_return_hist)}/jr na kosten (bruto ${pct(p.historical.expected_return_hist_gross)}) · beta ${num(p.historical.beta)}`;
+
+  const c = p.costs;
+  const item = (label, value, sub) => `<div class="cost-item"><div class="label">${label}</div><div class="value">${value}</div><div class="sub">${sub}</div></div>`;
+  $("#costs-summary").innerHTML = [
+    item("Eenmalig bij aankoop", eur(c.entry.total), `${pct(c.entry.pct, 2)} · orderkosten ${eur(c.entry.fixed)} · valuta ${eur(c.entry.fx)} · spread ${eur(c.entry.spread)}`),
+    item("Lopende fondskosten (TER)", `${pct(c.ter_weighted, 2)} per jaar`, `≈ ${eur(c.ter_eur_per_year)} per jaar, gaat van het rendement af`),
+    item("Herbalanceren (schatting)", `${eur(c.annual_rebalance_estimate)} per jaar`, `+ verkoop aan het eind ≈ ${eur(c.exit_estimate)}`),
+    item(`Kosteneffect over ${c.horizon_years} jaar`, eur(c.horizon_cost_eur), `minder eindvermogen t.o.v. zonder kosten`),
+  ].join("");
+  $("#costs-note").textContent = `Totale kostendruk ≈ ${pct(c.annual_drag, 2)} per jaar (TER + aan- en verkoopkosten uitgesmeerd over je horizon + herbalanceren). Tarieven: ${c.source}. Pas ze aan in app/data/fees.json.`;
 
   const classes = Object.keys(p.realized_mix);
   chart("mix-chart", {
@@ -248,10 +261,13 @@ function renderProposal(p) {
       <td class="num">${x.sentiment === null || x.sentiment === undefined ? "–" : signPct(x.sentiment, 0).replace("%", "")}</td></tr>`).join("");
 
   const o = p.orders;
-  $("#orders-table").innerHTML = `<tr><th>Actie</th><th>Product</th><th>ISIN</th><th>Beurs</th><th class="num">Aantal</th><th class="num">Koers (€)</th><th class="num">Bedrag</th><th></th></tr>` +
+  const costTip = (k) => `orderkosten ${eur(k.fixed)} + valuta ${eur(k.fx)} + spread ${eur(k.spread)}`;
+  $("#orders-table").innerHTML = `<tr><th>Actie</th><th>Product</th><th>ISIN</th><th>Beurs</th><th class="num">Aantal</th><th class="num">Koers (€)</th><th class="num">Bedrag</th><th class="num">Kosten</th><th></th></tr>` +
     o.orders.map((x) => `<tr><td><span class="tag up">${esc(x.action)}</span></td><td>${esc(x.name)}</td><td>${esc(x.isin)}</td><td>${esc(x.exchange)}</td>
-      <td class="num"><b>${x.quantity}</b></td><td class="num">${num(x.price_eur)}</td><td class="num">${eur(x.value_eur)}</td><td class="muted small">${esc(x.note)}</td></tr>`).join("");
-  $("#orders-summary").innerHTML = `Belegd: <b>${eur(o.invested)}</b> · resterend als cash: <b>${eur(o.cash_left)}</b> (DEGIRO koopt alleen hele stukken). Koersen zijn indicatief; USD-aandelen worden in dollars verhandeld. Data per ${esc(p.as_of)}.`;
+      <td class="num"><b>${x.quantity}</b></td><td class="num">${num(x.price_eur)}</td><td class="num">${eur(x.value_eur)}</td>
+      <td class="num" title="${esc(costTip(x.costs))}">${x.quantity ? eur(x.costs.total) : "–"}${x.value_eur && x.costs.total / x.value_eur > 0.01 ? ' <span class="tag down">hoog</span>' : ""}</td>
+      <td class="muted small">${esc(x.note)}</td></tr>`).join("");
+  $("#orders-summary").innerHTML = `Belegd: <b>${eur(o.invested)}</b> · order- en valutakosten: <b>${eur(o.fees)}</b> · spread (impliciet): ${eur(o.spread_costs)} · resterend als cash: <b>${eur(o.cash_left)}</b>. DEGIRO koopt alleen hele stukken. Koersen zijn indicatief; USD-aandelen worden in dollars verhandeld (valutakosten). Data per ${esc(p.as_of)}.`;
 
   $("#stress-table").innerHTML = `<tr><th>Scenario</th><th class="num">Effect op portefeuille</th><th class="num">In euro's</th></tr>` +
     p.stress_tests.map((s) => `<tr><td>${esc(s.scenario)}</td><td class="num">${signPct(s.impact)}</td><td class="num">${eur(s.impact * p.profile.amount)}</td></tr>`).join("");
@@ -259,8 +275,8 @@ function renderProposal(p) {
 
 $("#orders-csv").addEventListener("click", () => {
   if (!state.proposal) return;
-  const rows = [["Actie", "Product", "ISIN", "Ticker", "Beurs", "Aantal", "Koers EUR", "Bedrag EUR"]]
-    .concat(state.proposal.orders.orders.map((o) => [o.action, o.name, o.isin, o.ticker, o.exchange, o.quantity, o.price_eur, o.value_eur]));
+  const rows = [["Actie", "Product", "ISIN", "Ticker", "Beurs", "Aantal", "Koers EUR", "Bedrag EUR", "Geschatte kosten EUR"]]
+    .concat(state.proposal.orders.orders.map((o) => [o.action, o.name, o.isin, o.ticker, o.exchange, o.quantity, o.price_eur, o.value_eur, o.costs.total]));
   const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(";")).join("\n");
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
@@ -373,8 +389,9 @@ $("#rebalance-btn").addEventListener("click", async (e) => {
     });
     $("#rebalance-result").innerHTML = `
       <p>Totaal vermogen (binnen universum + cash): <b>${eur(r.total_value)}</b> · verkopen ${eur(r.sell_total)} · kopen ${eur(r.buy_total)} · cash daarna ${eur(r.cash_after)}</p>
-      <table><tr><th>Actie</th><th>Product</th><th>ISIN</th><th class="num">Aantal</th><th class="num">Bedrag</th><th class="num">Nu</th><th class="num">Doel</th></tr>
-      ${r.orders.map((o) => `<tr><td><span class="tag ${o.action === "KOOP" ? "up" : "down"}">${esc(o.action)}</span></td><td>${esc(o.name)}</td><td>${esc(o.isin)}</td><td class="num"><b>${o.quantity}</b></td><td class="num">${eur(o.value_eur)}</td><td class="num">${pct(o.current_weight)}</td><td class="num">${pct(o.target_weight)}</td></tr>`).join("") || `<tr><td colspan="7" class="muted">Geen transacties nodig.</td></tr>`}
+      <p>Kosten van deze herbalancering: <b>${eur(r.fees)}</b> order- en valutakosten + ${eur(r.spread_costs)} spread = <b>${pct(r.costs_pct, 2)}</b> van je vermogen. Transacties waarbij de vaste kosten meer dan ${esc(readProfile().max_fixed_cost_pct)}% van het orderbedrag zijn, zijn overgeslagen.</p>
+      <table><tr><th>Actie</th><th>Product</th><th>ISIN</th><th class="num">Aantal</th><th class="num">Bedrag</th><th class="num">Kosten</th><th class="num">Nu</th><th class="num">Doel</th></tr>
+      ${r.orders.map((o) => `<tr><td><span class="tag ${o.action === "KOOP" ? "up" : "down"}">${esc(o.action)}</span></td><td>${esc(o.name)}</td><td>${esc(o.isin)}</td><td class="num"><b>${o.quantity}</b></td><td class="num">${eur(o.value_eur)}</td><td class="num">${eur(o.costs.total)}</td><td class="num">${pct(o.current_weight)}</td><td class="num">${pct(o.target_weight)}</td></tr>`).join("") || `<tr><td colspan="8" class="muted">Geen transacties nodig.</td></tr>`}
       </table>
       <p class="muted small">Tip: voer eerst de verkopen uit, daarna de aankopen. Let bij verkoop op eventuele fiscale gevolgen (box 3) en transactiekosten.</p>`;
   } catch (err) {

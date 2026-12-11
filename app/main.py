@@ -163,7 +163,7 @@ def rebalance_endpoint(req: RebalanceRequest):
     profile = req.profile.model_copy(update={"amount": total})
     proposal, _ = _proposal(profile, current or None)
     targets = {p["ticker"]: p["weight"] for p in proposal["positions"]}
-    result = rebalance(prices, targets, holdings, req.cash, req.extra_cash, req.min_trade_eur)
+    result = rebalance(prices, targets, holdings, req.cash, req.extra_cash, req.min_trade_eur, req.profile.max_fixed_cost_pct)
     result["ignored_holdings"] = unknown
     result["proposal"] = proposal
     return result

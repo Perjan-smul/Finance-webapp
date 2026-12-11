@@ -22,6 +22,22 @@ Een webapp die met AI (Claude) **nieuws volgt**, **trends analyseert** en **port
 3. **Productkeuze en weging** met mean-variance-optimalisatie binnen de categorieën. Het verwachte rendement combineert een voorzichtige basis per categorie met momentum (zwaarder bij offensief), trend, stijlvoorkeur (offensief → groei, defensief → defensieve kwaliteit) en het AI-sentiment uit het nieuws.
 4. **Praktische regels**: maximaal gewicht per product en per los aandeel, een plafond voor losse aandelen in totaal, geen mini-posities (transactiekosten) en geen producten waarvan één stuk al te duur is.
 
+### Kosten
+
+Alle rendementen in de app zijn **netto na kosten**. Het kostenmodel ([`app/costs.py`](app/costs.py)) rekent met:
+
+| Kostensoort | Hoe meegenomen |
+|---|---|
+| **Orderkosten** per transactie (per beurs; lager voor kernselectie-ETF's) | Op elke order in de orderlijst en herbalancering. Een positie moet zo groot zijn dat de vaste kosten niet meer dan *Max. vaste orderkosten per positie* (standaard 1%) bedragen, dus bij € 3 minimaal € 300. |
+| **Valutakosten** (AutoFX) bij producten in dollars | Als % van de orderwaarde. |
+| **Spread** (verschil tussen bied- en laatkoers) | Als impliciete kosten: de halve spread per transactie. |
+| **Lopende fondskosten (TER)** | Gaan jaarlijks van het verwachte rendement af, en dagelijks van de backtest. |
+| **Herbalanceren** en **verkopen aan het eind** | Geschat en uitgesmeerd over je beleggingshorizon. |
+
+De optimizer houdt hier zelf rekening mee: goedkopere ETF's en producten zonder valutakosten krijgen bij verder gelijke kenmerken de voorkeur, en bij een korte horizon wegen aan- en verkoopkosten zwaarder. Bij herbalanceren worden transacties overgeslagen die meer kosten dan ze opleveren.
+
+**De tarieven zijn schattingen.** Controleer het actuele *Tarievenoverzicht* van DEGIRO en pas [`app/data/fees.json`](app/data/fees.json) aan. Zet de ISIN's van ETF's die in jouw kernselectie vallen onder `core_selection.isins`, dan rekent de app met het lagere tarief. Controleer ook de TER per product in `universe.json`.
+
 ### Waarom geen automatisch handelen in DEGIRO?
 
 DEGIRO biedt **geen officiële API** voor particulieren. Onofficiële koppelingen vragen om je inloggegevens (en 2FA) en kunnen in strijd zijn met de voorwaarden. Daarom werkt deze app met de **CSV-export** en een **orderlijst** die je zelf plaatst. Je account blijft dus volledig van jou.
@@ -72,10 +88,12 @@ app/
   market.py         Koersen via Yahoo Finance (yfinance), omgerekend naar EUR, met cache/demo-fallback
   news.py           Nieuws via Google News RSS (per product + algemeen)
   analytics.py      Trendindicatoren, marktregime, risicomaatstaven, stresstests
+  costs.py          Kostenmodel: orderkosten, valutakosten, spread, TER
   portfolio.py      Profiel → strategische/tactische mix → optimalisatie → orders / herbalancering
   ai.py             Claude: nieuwsanalyse (structured output), portefeuille-uitleg, vraagbaak
   degiro_import.py  Parser voor de DEGIRO Portefeuille-CSV (NL/EN)
-  data/universe.json
+  data/universe.json  Producten (ticker, ISIN, TER, ...)
+  data/fees.json      Tarieven (orderkosten per beurs, kernselectie, AutoFX, spreads)
 static/             HTML/CSS/JS-frontend (Chart.js)
 tests/              pytest (offline, zonder AI-kosten)
 ```
@@ -95,5 +113,5 @@ De tests draaien offline op demo-data; de AI-aanroepen worden gesimuleerd.
 
 - Koersen van Yahoo Finance zijn gratis maar onofficieel en soms vertraagd of tijdelijk niet beschikbaar (de app valt dan terug op de cache).
 - Verwachte rendementen zijn grove schattingen; backtests met de huidige gewichten kijken achteruit en voorspellen niets.
-- Belasting (box 3), dividendbelasting, transactiekosten en valutakosten worden niet meegerekend.
+- Belasting (box 3) en dividendbelasting worden niet meegerekend. Transactie-, valuta-, spread- en fondskosten wel, maar op basis van aanpasbare schattingen.
 - AI-analyses kunnen fouten bevatten. Gebruik ze als tweede mening, niet als beslissing.

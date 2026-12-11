@@ -1,0 +1,25 @@
+{
+  "_note": "Kostenmodel voor DEGIRO. Bedragen zijn schattingen op basis van het publieke tarievenoverzicht; controleer de actuele tarieven in DEGIRO en pas ze hier aan.",
+  "source": "DEGIRO Tarievenoverzicht (schatting, controleer zelf)",
+  "order_fees": {
+    "Euronext Amsterdam": {"fixed": 3.00, "pct": 0.0},
+    "Xetra": {"fixed": 4.90, "pct": 0.0},
+    "NYSE": {"fixed": 2.00, "pct": 0.0},
+    "NASDAQ": {"fixed": 2.00, "pct": 0.0},
+    "default": {"fixed": 4.90, "pct": 0.0}
+  },
+  "core_selection": {
+    "fixed": 1.00,
+    "pct": 0.0,
+    "min_order_eur": 1000,
+    "isins": []
+  },
+  "fx_fee_pct": 0.25,
+  "spread_pct": {
+    "ETF": 0.10,
+    "ETC": 0.15,
+    "Aandeel": 0.05,
+    "cash": 0.02
+  },
+  "annual_connectivity_fee_per_exchange": 0.0
+}

@@ -76,6 +76,9 @@
         <label>Sectoren uitsluiten
           <select name="excluded_sectors" multiple size="4" id="sector-select"></select>
         </label>
+        <label>Max. vaste orderkosten per positie (%)
+          <input type="number" name="max_fixed_cost_pct" min="0.1" max="10" step="0.1" value="1">
+        </label>
         <label class="check"><input type="checkbox" name="use_ai_sentiment" checked> AI-nieuwssentiment meewegen</label>
         <div class="buttons">
           <button type="submit" class="primary">Stel portefeuille samen</button>
@@ -88,13 +91,18 @@
         <div id="portfolio-result" hidden>
           <div class="grid4">
             <div class="card kpi"><h3>Profiel</h3><div id="p-label" class="big"></div><div id="p-shift" class="muted"></div></div>
-            <div class="card kpi"><h3>Verwacht rendement</h3><div id="p-ret" class="big"></div><div class="muted">indicatief, per jaar</div></div>
+            <div class="card kpi"><h3>Verwacht rendement (netto)</h3><div id="p-ret" class="big"></div><div id="p-ret-gross" class="muted"></div></div>
             <div class="card kpi"><h3>Verwachte beweeglijkheid</h3><div id="p-vol" class="big"></div><div id="p-bad" class="muted"></div></div>
-            <div class="card kpi"><h3>Historisch (±3 jr)</h3><div id="p-dd" class="big"></div><div id="p-hist" class="muted"></div></div>
+            <div class="card kpi"><h3>Historisch netto (±3 jr)</h3><div id="p-dd" class="big"></div><div id="p-hist" class="muted"></div></div>
           </div>
           <div class="grid2">
             <div class="card"><h3>Verdeling per categorie</h3><canvas id="mix-chart" height="180"></canvas><div id="mix-note" class="muted small"></div></div>
             <div class="card"><h3>Backtest vs. MSCI World</h3><canvas id="backtest-chart" height="180"></canvas><p class="muted small">Met de huidige gewichten teruggerekend; geen garantie voor de toekomst.</p></div>
+          </div>
+          <div class="card">
+            <h3>Kosten</h3>
+            <div id="costs-summary" class="grid4"></div>
+            <div id="costs-note" class="muted small"></div>
           </div>
           <div class="card">
             <h3>Posities</h3>

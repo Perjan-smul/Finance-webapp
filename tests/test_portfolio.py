@@ -98,7 +98,8 @@ def test_build_orders_whole_shares(prices):
     o = build_orders(weights, prices, 10_000)
     for order in o["orders"]:
         assert isinstance(order["quantity"], int)
-    assert o["invested"] + o["cash_left"] == pytest.approx(10_000, abs=0.05)
+    assert o["invested"] + o["fees"] + o["cash_left"] == pytest.approx(10_000, abs=0.05)
+    assert o["fees"] > 0
     assert o["cash_left"] >= 0
 
 
@@ -121,3 +122,67 @@ def test_turnover_penalty_keeps_existing_positions(prices):
     kept = build_portfolio(prices, profile, regime(prices), current_weights={held: 0.6})
     kept_w = next((x["weight"] for x in kept["positions"] if x["ticker"] == held), 0.0)
     assert kept_w > fresh_w
+
+
+# ---------------------------------------------------------------- kosten
+
+from app import costs  # noqa: E402
+
+
+def test_order_cost_components():
+    u = load_universe()
+    eur_etf = u.get("IWDA.AS")
+    usd_stock = u.get("AAPL")
+    c_eur = costs.order_cost(eur_etf, 1_000)
+    c_usd = costs.order_cost(usd_stock, 1_000)
+    assert c_eur["fixed"] > 0 and c_eur["fx"] == 0
+    assert c_usd["fx"] == pytest.approx(1_000 * costs.load_fees()["fx_fee_pct"] / 100)
+    assert c_eur["total"] == pytest.approx(c_eur["fixed"] + c_eur["fx"] + c_eur["spread"], abs=0.02)
+    assert costs.order_cost(eur_etf, 0)["total"] == 0
+
+
+def test_core_selection_is_cheaper(monkeypatch):
+    inst = load_universe().get("IWDA.AS")
+    normal = costs.fixed_fee(inst, 2_000)
+    fees = dict(costs.load_fees())
+    fees["core_selection"] = {**fees["core_selection"], "isins": [inst.isin]}
+    monkeypatch.setattr(costs, "load_fees", lambda: fees)
+    assert costs.fixed_fee(inst, 2_000) < normal
+    # onder het minimumbedrag geldt het gewone tarief
+    assert costs.fixed_fee(inst, 100) == normal
+
+
+def test_net_return_below_gross_and_costs_reported(prices):
+    p = build_portfolio(prices, Profile(risk_appetite=60, amount=20_000, use_ai_sentiment=False), regime(prices))
+    assert p["expected"]["return"] < p["expected"]["return_gross"]
+    c = p["costs"]
+    assert c["entry"]["total"] > 0
+    assert c["horizon_cost_eur"] > 0
+    assert p["historical"]["expected_return_hist"] < p["historical"]["expected_return_hist_gross"]
+    total_out = p["orders"]["invested"] + p["orders"]["fees"] + p["orders"]["cash_left"]
+    assert total_out == pytest.approx(20_000, abs=0.05)
+    assert p["orders"]["cash_left"] >= 0
+
+
+def test_fixed_costs_limit_small_positions(prices):
+    """Met € 3 vaste kosten en max 1% kosten per positie: geen posities onder ~€ 300."""
+    profile = Profile(risk_appetite=50, amount=5_000, use_ai_sentiment=False)
+    p = build_portfolio(prices, profile, regime(prices))
+    for o in p["orders"]["orders"]:
+        if o["quantity"] > 0:
+            assert o["costs"]["fixed"] / o["target_value_eur"] <= 0.0105
+
+
+def test_short_horizon_penalizes_trading_costs_more():
+    inst = load_universe().get("AAPL")
+    assert costs.amortized_trading_cost(inst, 1) > costs.amortized_trading_cost(inst, 10)
+
+
+def test_rebalance_skips_trades_that_cost_too_much(prices):
+    a = prices.columns[0]
+    price = float(prices[a].iloc[-1])
+    # bijna op doel: verschil is te klein om de vaste kosten waard te zijn
+    holdings = {a: round(9_950 / price)}
+    r = rebalance(prices, {a: 1.0}, holdings, cash=200, min_trade_eur=0, max_fixed_cost_pct=1.0)
+    assert r["orders"] == []
+    assert r["cash_after"] >= 0

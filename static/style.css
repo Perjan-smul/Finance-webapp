@@ -79,3 +79,6 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--muted); border-top-color: transparent; border-radius: 50%; animation: spin 1s linear infinite; vertical-align: middle; margin-right: 6px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 footer { padding: 16px 24px 30px; color: var(--muted); font-size: 12px; max-width: 1400px; margin: 0 auto; line-height: 1.5; }
+.cost-item .label { color: var(--muted); font-size: 12px; }
+.cost-item .value { font-size: 18px; font-weight: 600; margin: 2px 0; }
+.cost-item .sub { color: var(--muted); font-size: 12px; }

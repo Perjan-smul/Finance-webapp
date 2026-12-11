@@ -127,24 +127,37 @@ def market_regime(prices: pd.DataFrame, benchmark: str, news_risk: float | None 
     }
 
 
-def portfolio_risk(prices: pd.DataFrame, weights: dict[str, float], benchmark: str | None = None) -> dict:
-    """Historische risicokenmerken van een portefeuille (dagelijks herbalanceerd, laatste ~3 jaar)."""
+def portfolio_risk(
+    prices: pd.DataFrame,
+    weights: dict[str, float],
+    benchmark: str | None = None,
+    annual_cost: float = 0.0,
+    initial_cost: float = 0.0,
+) -> dict:
+    """Historische risicokenmerken van een portefeuille (dagelijks herbalanceerd, laatste ~3 jaar).
+
+    annual_cost (bv. gewogen TER) wordt dagelijks van het rendement afgetrokken en initial_cost
+    (instapkosten als fractie) op dag 1, zodat de backtest netto na kosten is.
+    """
     tickers = [t for t, w in weights.items() if w > 0 and t in prices.columns]
     if not tickers:
         return {}
     w = np.array([weights[t] for t in tickers])
     w = w / w.sum()
     rets = prices[tickers].pct_change().dropna()
-    port = rets @ w
-    growth = (1 + port).cumprod()
+    port = rets @ w - annual_cost / TD
+    growth = (1 + port).cumprod() * (1 - initial_cost)
     years = len(port) / TD
     cagr = float(growth.iloc[-1] ** (1 / years) - 1) if years > 0 else 0.0
+    gross_growth = (1 + port + annual_cost / TD).cumprod()
+    cagr_gross = float(gross_growth.iloc[-1] ** (1 / years) - 1) if years > 0 else 0.0
     vol = float(port.std() * math.sqrt(TD))
     var95 = float(-np.percentile(port, 5))
     cvar95 = float(-port[port <= np.percentile(port, 5)].mean())
     downside = port[port < 0].std() * math.sqrt(TD)
     out = {
         "expected_return_hist": cagr,
+        "expected_return_hist_gross": cagr_gross,
         "volatility": vol,
         "sharpe": (cagr - config.RISK_FREE_RATE) / vol if vol > 0 else None,
         "sortino": (cagr - config.RISK_FREE_RATE) / downside if downside > 0 else None,

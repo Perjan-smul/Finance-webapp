@@ -16,7 +16,7 @@ import pandas as pd
 from pydantic import BaseModel, Field
 from scipy.optimize import minimize
 
-from . import analytics, config
+from . import analytics, config, costs
 from .universe import ASSET_CLASSES, load_universe
 
 
@@ -31,6 +31,9 @@ class Profile(BaseModel):
         None, ge=0.0, le=1.0, description="Maximaal totaalgewicht losse aandelen (leeg = afgeleid van profiel)"
     )
     min_position_eur: float = Field(250, ge=0, description="Kleinere posities worden weggelaten (transactiekosten)")
+    max_fixed_cost_pct: float = Field(
+        1.0, gt=0, le=10, description="Vaste orderkosten mogen maximaal dit % van een positie/transactie zijn"
+    )
     excluded_sectors: list[str] = Field(default_factory=list)
     excluded_tickers: list[str] = Field(default_factory=list)
     amount: float = Field(10_000, ge=0)
@@ -167,7 +170,9 @@ def optimize_weights(
         # Stijlvoorkeur: offensief leunt naar groei, defensief naar defensieve kwaliteit
         style_sign = {"growth": 1.0, "defensive": -1.0}.get(inst.style, 0.0)
         style_tilt = 0.04 * (s - 0.5) * style_sign if inst.asset_class == "equity" else 0.0
-        mu[k] = prior + mom_weight * mom * 0.15 + trend_adj + 0.03 * senti + stock_haircut + style_tilt
+        # Kosten: lopende kosten (TER) + kopen/verkopen (valuta, spread) uitgesmeerd over de horizon
+        cost_drag = -(costs.ter(inst) + costs.amortized_trading_cost(inst, profile.horizon_years))
+        mu[k] = prior + mom_weight * mom * 0.15 + trend_adj + 0.03 * senti + stock_haircut + style_tilt + cost_drag
         why[inst.ticker] = {
             "prior": prior,
             "momentum_bijdrage": mom_weight * mom * 0.15,
@@ -175,6 +180,7 @@ def optimize_weights(
             "sentiment_bijdrage": 0.03 * senti,
             "losse_aandelen_correctie": stock_haircut,
             "stijl_bijdrage": style_tilt,
+            "kosten_bijdrage": cost_drag,
         }
 
     risk_aversion = 1.5 + 12 * (1 - s) ** 1.5
@@ -204,10 +210,17 @@ def optimize_weights(
     if stocks_total is None:
         stocks_total = 0.10 + 0.25 * s  # defensief max 10%, offensief max 35%
     min_weight = max(0.01, profile.min_position_eur / profile.amount) if profile.amount > 0 else 0.01
+    # Per product: de positie moet groot genoeg zijn dat de vaste orderkosten niet meer dan
+    # max_fixed_cost_pct van de positie bedragen (bv. € 3 kosten -> minimaal € 300 bij 1%).
+    min_w = np.array([
+        max(min_weight, costs.fixed_fee(inst) / (profile.max_fixed_cost_pct / 100) / profile.amount)
+        if profile.amount > 0 else min_weight
+        for inst in cands
+    ])
 
-    # Losse aandelen die nooit de minimale positiegrootte halen, doen niet mee.
-    if profile.max_single_stock < min_weight or stocks_total < min_weight:
-        for k in stock_idx:
+    # Producten die nooit hun minimale positiegrootte halen, doen niet mee.
+    for k in range(n):
+        if base_bounds[k][1] < min_w[k] or (k in stock_idx and stocks_total < min_w[k]):
             base_bounds[k] = (0.0, 0.0)
 
     # Categorieën met een te klein doelgewicht samenvoegen met de grootste categorie.
@@ -248,7 +261,7 @@ def optimize_weights(
     bounds = list(base_bounds)
     w = solve(bounds)
     for _ in range(8):
-        small = sorted((k for k in range(n) if 1e-6 < w[k] < min_weight), key=lambda k: w[k])
+        small = sorted((k for k in range(n) if 1e-6 < w[k] < min_w[k]), key=lambda k: w[k] / min_w[k])
         removed = 0
         for k in small[: max(1, len(small) // 2)]:
             cls = cands[k].asset_class
@@ -269,30 +282,60 @@ def optimize_weights(
 
 
 def build_orders(weights: dict[str, float], prices: pd.DataFrame, amount: float) -> dict:
-    """Vertaal gewichten naar hele stukken (DEGIRO werkt niet met fracties).
+    """Vertaal gewichten naar hele stukken (DEGIRO werkt niet met fracties), inclusief kosten.
 
-    Eerst naar beneden afronden, daarna het restbedrag verdelen over de posities
-    die het verst onder hun doelgewicht zitten (zolang een extra stuk past).
+    Per positie worden eerst de orderkosten van het doelbedrag gereserveerd, daarna wordt naar
+    beneden afgerond. Het restbedrag gaat naar de posities die het verst onder hun doel zitten,
+    zolang een extra stuk (plus kosten) past. Er worden daarbij geen nieuwe posities geopend.
     """
     universe = load_universe()
+    insts = {t: universe.get(t) for t in weights}
     px = {t: float(prices[t].iloc[-1]) for t in weights}
-    qty = {t: math.floor(amount * w / px[t]) if px[t] > 0 else 0 for t, w in weights.items()}
-    cash = amount - sum(qty[t] * px[t] for t in weights)
+
+    def cash_cost(t: str, q: int) -> float:
+        return costs.order_cost(insts[t], q * px[t])["cash"] if q > 0 else 0.0
+
+    def floor_qty(scale: float) -> dict[str, int]:
+        out = {}
+        for t, w in weights.items():
+            target = amount * w * scale
+            net = (target - costs.fixed_fee(insts[t], target)) / (1 + costs.proportional_fee_pct(insts[t]))
+            out[t] = max(0, math.floor(net / px[t])) if px[t] > 0 else 0
+        return out
+
+    def spent_for(q: dict[str, int]) -> float:
+        return sum(q[t] * px[t] + cash_cost(t, q[t]) for t in weights)
+
+    # Door naar beneden af te ronden blijft er geld over (vooral bij dure stukken). Schaal de
+    # doelbedragen daarom op tot het budget (inclusief kosten) zo goed mogelijk benut wordt.
+    lo, hi = 1.0, 1.5
+    for _ in range(30):
+        mid = (lo + hi) / 2
+        if spent_for(floor_qty(mid)) <= amount:
+            lo = mid
+        else:
+            hi = mid
+    qty = floor_qty(lo)
+
+    def spent() -> float:
+        return spent_for(qty)
+
+    cash = amount - spent()
     while True:
-        fits = [t for t in weights if px[t] <= cash]
+        fits = [t for t in weights if qty[t] > 0 and px[t] * (1 + costs.proportional_fee_pct(insts[t])) <= cash]
         if not fits:
             break
-        # grootste tekort t.o.v. doel, gemeten in euro's
         t = max(fits, key=lambda t: amount * weights[t] - qty[t] * px[t])
         if amount * weights[t] - qty[t] * px[t] < px[t] * 0.5:
             break  # nog een stuk zou de positie te ver boven het doel brengen
         qty[t] += 1
-        cash -= px[t]
+        cash = amount - spent()
 
     orders = []
     for t, w in sorted(weights.items(), key=lambda kv: -kv[1]):
-        inst = universe.get(t)
+        inst = insts[t]
         target_value = amount * w
+        value = qty[t] * px[t]
         orders.append(
             {
                 "ticker": t,
@@ -303,13 +346,21 @@ def build_orders(weights: dict[str, float], prices: pd.DataFrame, amount: float)
                 "action": "KOOP",
                 "quantity": qty[t],
                 "price_eur": round(px[t], 2),
-                "value_eur": round(qty[t] * px[t], 2),
+                "value_eur": round(value, 2),
                 "target_value_eur": round(target_value, 2),
+                "costs": costs.order_cost(inst, value),
                 "note": "Bedrag te klein voor 1 stuk" if qty[t] == 0 and target_value > 0 else "",
             }
         )
     invested = sum(o["value_eur"] for o in orders)
-    return {"orders": orders, "invested": round(invested, 2), "cash_left": round(amount - invested, 2)}
+    fees_cash = sum(o["costs"]["cash"] for o in orders)
+    return {
+        "orders": orders,
+        "invested": round(invested, 2),
+        "fees": round(fees_cash, 2),
+        "spread_costs": round(sum(o["costs"]["spread"] for o in orders), 2),
+        "cash_left": round(amount - invested - fees_cash, 2),
+    }
 
 
 def build_portfolio(
@@ -329,8 +380,14 @@ def build_portfolio(
     tickers = list(weights)
     w = np.array([weights[t] for t in tickers])
     cov = _covariance(prices[tickers].pct_change().dropna().iloc[-2 * config.TRADING_DAYS :]) if tickers else np.zeros((0, 0))
-    exp_ret = float(sum(weights[t] * mu[t] for t in tickers))
+    # mu bevat al een kostencorrectie per product; voor de rapportage rekenen we bruto en netto apart
+    gross_ret = float(sum(weights[t] * (mu[t] - why[t]["kosten_bijdrage"]) for t in tickers))
     exp_vol = float(math.sqrt(w @ cov @ w)) if tickers else 0.0
+    orders = build_orders(weights, prices, profile.amount)
+    cost_info = costs.portfolio_costs(weights, profile.amount, profile.horizon_years, orders["orders"])
+    exp_ret = gross_ret - cost_info["annual_drag"]
+    h = cost_info["horizon_years"]
+    cost_info["horizon_cost_eur"] = round(profile.amount * ((1 + gross_ret) ** h - (1 + exp_ret) ** h), 2)
 
     realized = {}
     for t in tickers:
@@ -365,16 +422,21 @@ def build_portfolio(
         "tactical_shift": round(moved, 4),
         "regime": regime,
         "positions": positions,
+        "costs": cost_info,
         "expected": {
             "return": exp_ret,
+            "return_gross": gross_ret,
             "volatility": exp_vol,
             "sharpe": (exp_ret - config.RISK_FREE_RATE) / exp_vol if exp_vol > 0 else None,
             # Grove 95%-ondergrens voor 1 jaar (normale benadering)
             "bad_year_95": exp_ret - 1.645 * exp_vol,
         },
-        "historical": analytics.portfolio_risk(prices, weights, universe.benchmark),
+        "historical": analytics.portfolio_risk(
+            prices, weights, universe.benchmark,
+            annual_cost=cost_info["ter_weighted"], initial_cost=cost_info["entry"]["pct"],
+        ),
         "stress_tests": analytics.stress_tests(prices, weights),
-        "orders": build_orders(weights, prices, profile.amount),
+        "orders": orders,
         "used_ai_sentiment": bool(sentiment),
     }
 
@@ -386,8 +448,13 @@ def rebalance(
     cash: float,
     extra_cash: float = 0.0,
     min_trade_eur: float = 150.0,
+    max_fixed_cost_pct: float = 1.0,
 ) -> dict:
-    """Bereken koop-/verkooporders om van de huidige naar de doelportefeuille te gaan."""
+    """Bereken koop-/verkooporders om van de huidige naar de doelportefeuille te gaan.
+
+    Transacties waarbij de vaste kosten meer dan max_fixed_cost_pct van het orderbedrag zijn,
+    worden overgeslagen: die kosten meer dan ze opleveren.
+    """
     universe = load_universe()
     current_values = {t: q * float(prices[t].iloc[-1]) for t, q in holdings.items() if t in prices.columns}
     total = sum(current_values.values()) + cash + extra_cash
@@ -398,9 +465,16 @@ def rebalance(
         cur = current_values.get(t, 0.0)
         tgt = total * target_weights.get(t, 0.0)
         diff = tgt - cur
-        if abs(diff) < min_trade_eur:
+        min_trade = max(min_trade_eur, costs.fixed_fee(inst, abs(diff)) / (max_fixed_cost_pct / 100))
+        selling_all = diff < 0 and tgt == 0
+        if abs(diff) < min_trade and not (selling_all and cur > 0):
             continue
-        qty = math.floor(abs(diff) / price)
+        if diff > 0:  # bij kopen gaan de kosten van het beschikbare bedrag af
+            qty = math.floor((diff - costs.fixed_fee(inst, diff)) / (price * (1 + costs.proportional_fee_pct(inst))))
+        else:
+            qty = math.floor(abs(diff) / price)
+        if selling_all:
+            qty = int(round(holdings[t]))  # volledige positie verkopen
         if qty == 0:
             continue
         orders.append(
@@ -413,6 +487,7 @@ def rebalance(
                 "quantity": qty,
                 "price_eur": round(price, 2),
                 "value_eur": round(qty * price, 2),
+                "costs": costs.order_cost(inst, qty * price),
                 "current_weight": round(cur / total, 4) if total else 0,
                 "target_weight": round(target_weights.get(t, 0.0), 4),
             }
@@ -421,11 +496,16 @@ def rebalance(
     orders.sort(key=lambda o: (o["action"] != "VERKOOP", -o["value_eur"]))
     sells = sum(o["value_eur"] for o in orders if o["action"] == "VERKOOP")
     buys = sum(o["value_eur"] for o in orders if o["action"] == "KOOP")
+    fees = sum(o["costs"]["cash"] for o in orders)
+    spread = sum(o["costs"]["spread"] for o in orders)
     return {
         "total_value": round(total, 2),
         "orders": orders,
         "sell_total": round(sells, 2),
         "buy_total": round(buys, 2),
-        "cash_after": round(cash + extra_cash + sells - buys, 2),
+        "fees": round(fees, 2),
+        "spread_costs": round(spread, 2),
+        "costs_pct": (fees + spread) / total if total else 0.0,
+        "cash_after": round(cash + extra_cash + sells - buys - fees, 2),
         "min_trade_eur": min_trade_eur,
     }

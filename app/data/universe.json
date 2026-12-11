@@ -24,7 +24,7 @@
     {"ticker": "IEAG.AS", "isin": "IE00B3DKXQ41", "name": "iShares Core Euro Aggregate Bond UCITS ETF", "asset_class": "bonds", "region": "Eurozone", "sector": "Obligaties", "style": "defensive", "currency": "EUR", "exchange": "Euronext Amsterdam", "type": "ETF", "ter": 0.09},
     {"ticker": "IBGS.AS", "isin": "IE00B14X4Q57", "name": "iShares Euro Government Bond 1-3yr UCITS ETF", "asset_class": "bonds", "region": "Eurozone", "sector": "Staatsobligaties kort", "style": "defensive", "currency": "EUR", "exchange": "Euronext Amsterdam", "type": "ETF", "ter": 0.15},
     {"ticker": "IPRP.AS", "isin": "IE00B0M63284", "name": "iShares European Property Yield UCITS ETF", "asset_class": "real_estate", "region": "Europa", "sector": "Vastgoed", "style": "defensive", "currency": "EUR", "exchange": "Euronext Amsterdam", "type": "ETF", "ter": 0.40},
-    {"ticker": "4GLD.DE", "isin": "DE000A0S9GB0", "name": "Xetra-Gold", "asset_class": "gold", "region": "Wereld", "sector": "Goud", "style": "defensive", "currency": "EUR", "exchange": "Xetra", "type": "ETC", "ter": 0.0},
+    {"ticker": "4GLD.DE", "isin": "DE000A0S9GB0", "name": "Xetra-Gold", "asset_class": "gold", "region": "Wereld", "sector": "Goud", "style": "defensive", "currency": "EUR", "exchange": "Xetra", "type": "ETC", "ter": 0.36},
     {"ticker": "XEON.DE", "isin": "LU0290358497", "name": "Xtrackers II EUR Overnight Rate Swap UCITS ETF", "asset_class": "cash", "region": "Eurozone", "sector": "Geldmarkt", "style": "defensive", "currency": "EUR", "exchange": "Xetra", "type": "ETF", "ter": 0.10}
   ],
   "benchmark": "IWDA.AS",

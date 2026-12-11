@@ -199,7 +199,9 @@ EXPLAIN_SYSTEM = (
     "aan een Nederlandse particuliere belegger die via DEGIRO belegt. Schrijf in het Nederlands, in Markdown, "
     "beknopt (max ~450 woorden). Structuur: **Samenvatting**, **Waarom deze verdeling**, "
     "**Belangrijkste risico's**, **Wat je in de gaten moet houden**, **Praktisch bij DEGIRO** "
-    "(o.a. limietorders, spreiding van instapmomenten, transactiekosten, kernselectie-ETF's controleren). "
+    "(o.a. limietorders, spreiding van instapmomenten, kernselectie-ETF's controleren). "
+    "Benoem ook de kosten: instapkosten, lopende kosten (TER) en hun effect op het netto rendement; "
+    "geef aan als posities zo klein zijn dat kosten zwaar wegen. "
     "Wees kritisch: benoem ook zwaktes van het voorstel. " + DISCLAIMER_RULES
 )
 
@@ -218,6 +220,7 @@ def explain_portfolio(proposal: dict, news_analysis: dict | None) -> str:
         "verwacht": proposal["expected"],
         "historisch": {k: v for k, v in proposal["historical"].items() if "history" not in k},
         "stresstests": proposal["stress_tests"],
+        "kosten": proposal.get("costs"),
     }
     if news_analysis:
         compact["nieuwsanalyse"] = {k: news_analysis[k] for k in ("market_summary", "market_risk", "themes")}

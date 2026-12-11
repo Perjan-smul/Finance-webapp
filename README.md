@@ -8,7 +8,8 @@ Een webapp die met AI (Claude) **nieuws volgt**, **trends analyseert** en **port
 
 | Onderdeel | Wat het doet |
 |---|---|
-| **Markt** | Marktstress-meter (0–100): trend van de wereldindex, volatiliteit t.o.v. het verleden, daling vanaf de top en (met AI) het risico uit het nieuws. |
+| **Markt** | Crashrisico-score (0–100), de belangrijkste waarschuwingssignalen en de koersontwikkeling van het afgelopen jaar. |
+| **Crashrisico** | Thermometer met 10–11 signalen (zie hieronder) en een **defensief advies** voor je eigen DEGIRO-portefeuille: hoeveel aandelen afbouwen, welke orders, wat het kost, hoeveel verlies het scheelt in een crash, stop-loss-niveaus en wanneer je terug kunt naar normaal. Optioneel een AI-advies van Claude. |
 | **Portefeuille** | Profiel instellen (defensief ↔ offensief, horizon, reactie op marktrisico, uitsluitingen) → portefeuillevoorstel met verwacht rendement/risico, backtest, stresstests en een **orderlijst in hele stukken** voor DEGIRO (ook als CSV). Optioneel een **AI-uitleg** van Claude. |
 | **Trends** | Per product: rendement 1/3/12 maanden, 50/200-daags gemiddelde, golden cross, RSI, volatiliteit, max. daling — sorteerbaar, alles in EUR. |
 | **Nieuws & AI** | Actuele koppen per product en voor de markt (Google News RSS). Claude beoordeelt sentiment per product, het algemene marktrisico en de belangrijkste thema's. |
@@ -21,6 +22,32 @@ Een webapp die met AI (Claude) **nieuws volgt**, **trends analyseert** en **port
 2. **Tactische bijsturing**: bij verhoogde marktstress schuift een deel van aandelen/vastgoed naar geldmarkt, obligaties en goud — hoeveel bepaal je zelf met de schuif *Reactie op marktrisico*.
 3. **Productkeuze en weging** met mean-variance-optimalisatie binnen de categorieën. Het verwachte rendement combineert een voorzichtige basis per categorie met momentum (zwaarder bij offensief), trend, stijlvoorkeur (offensief → groei, defensief → defensieve kwaliteit) en het AI-sentiment uit het nieuws.
 4. **Praktische regels**: maximaal gewicht per product en per los aandeel, een plafond voor losse aandelen in totaal, geen mini-posities (transactiekosten) en geen producten waarvan één stuk al te duur is.
+
+### Crashrisico en defensief advies
+
+De crashrisico-score combineert bekende waarschuwingssignalen tot één getal van 0 tot 100:
+
+| Signaal | Waarom |
+|---|---|
+| Trend wereldindex (t.o.v. 200-daags gemiddelde) en death cross | Dalende trends gaan vaker samen met grote uitschieters |
+| Beweeglijkheid afgelopen maand en VIX ("angstindex") | Onrust komt in clusters |
+| Daling vanaf de top en rendement afgelopen maand | Kwetsbaar sentiment, gedwongen verkopen |
+| Marktbreedte (hoeveel aandelen onder hun 200d-gemiddelde) | Een smalle markt is fragiel |
+| Samenhang (correlatie) tussen aandelen | In crises dalen aandelen samen en beschermt spreiding minder |
+| Kredietmarkt (high-yield vs staatsobligaties) | Kredietbeleggers zijn vaak eerder dan aandelenbeleggers |
+| Rentecurve VS (10 jaar − 3 maanden) | Een omgekeerde curve ging vaak vooraf aan recessies |
+| Nieuwsrisico (Claude, optioneel) | Wat er in het nieuws speelt |
+
+Niveaus: **Laag** (< 30), **Verhoogd** (30–50), **Hoog** (50–65) en **Zeer hoog** (> 65). Ook bij het gewone portefeuillevoorstel schuift de app al automatisch naar obligaties, geldmarkt en goud bij een hogere score, afhankelijk van je instelling *Reactie op marktrisico*.
+
+Het **defensieve advies** werkt op je ingelezen DEGIRO-portefeuille, of op het voorstel bij je profiel. Per niveau verlaagt het de risicobereidheid en het maximum voor losse aandelen. Het houdt bestaande posities zoveel mogelijk aan en koopt geen nieuwe losse aandelen, zodat er alleen wordt aangepast wat nodig is. Je ziet:
+
+- de aandelenweging voor en na, en hoeveel euro minder je verliest in een crashscenario (−30% aandelen);
+- de orders met kosten (aankopen passen altijd binnen je cash plus de verkoopopbrengst);
+- hoeveel verwacht rendement je per jaar inlevert zolang je defensief staat;
+- concrete maatregelen, indicatieve stop-loss-niveaus voor losse aandelen en regels voor de terugkeer naar je normale profiel.
+
+> Crashes zijn niet betrouwbaar te voorspellen. De score is een risicothermometer, geen glazen bol: te vroeg defensief worden kost rendement, en verkopen na een forse daling zet verliezen vast.
 
 ### Kosten
 
@@ -85,10 +112,11 @@ De producten staan in [`app/data/universe.json`](app/data/universe.json): brede 
 ```
 app/
   main.py           FastAPI-endpoints + statische frontend
-  market.py         Koersen via Yahoo Finance (yfinance), omgerekend naar EUR, met cache/demo-fallback
+  market.py         Koersen via Yahoo Finance (yfinance), omgerekend naar EUR, plus VIX, rentes en kredietindicatoren
   news.py           Nieuws via Google News RSS (per product + algemeen)
   analytics.py      Trendindicatoren, marktregime, risicomaatstaven, stresstests
   costs.py          Kostenmodel: orderkosten, valutakosten, spread, TER
+  crash.py          Crashrisico-score en defensief advies
   portfolio.py      Profiel → strategische/tactische mix → optimalisatie → orders / herbalancering
   ai.py             Claude: nieuwsanalyse (structured output), portefeuille-uitleg, vraagbaak
   degiro_import.py  Parser voor de DEGIRO Portefeuille-CSV (NL/EN)

@@ -61,7 +61,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .tag.up { background: rgba(47,191,113,.15); color: var(--good); }
 .tag.down { background: rgba(239,83,80,.15); color: var(--bad); }
 .tag.side { background: rgba(245,166,35,.15); color: var(--warn); }
-.bars .bar { display: grid; grid-template-columns: 120px 1fr 50px; align-items: center; gap: 10px; margin: 6px 0; }
+.bars .bar { display: grid; grid-template-columns: 240px 1fr 50px; align-items: center; gap: 10px; margin: 6px 0; }
 .bars .track { background: var(--panel-2); border-radius: 4px; height: 10px; overflow: hidden; }
 .bars .fill { height: 100%; background: linear-gradient(90deg, var(--good), var(--warn), var(--bad)); }
 .news-item { padding: 8px 0; border-bottom: 1px solid var(--border); }
@@ -82,3 +82,12 @@ footer { padding: 16px 24px 30px; color: var(--muted); font-size: 12px; max-widt
 .cost-item .label { color: var(--muted); font-size: 12px; }
 .cost-item .value { font-size: 18px; font-weight: 600; margin: 2px 0; }
 .cost-item .sub { color: var(--muted); font-size: 12px; }
+.center { text-align: center; }
+.gauge-wrap { max-width: 420px; margin: 10px auto 0; }
+.gauge { position: relative; height: 18px; border-radius: 9px; background: linear-gradient(90deg, #2fbf71 0%, #2fbf71 30%, #f5a623 30%, #f5a623 50%, #ef7d50 50%, #ef7d50 65%, #ef5350 65%); }
+.needle { position: absolute; top: -6px; width: 4px; height: 30px; background: var(--text); border-radius: 2px; transform: translateX(-2px); transition: left .6s; left: 0; }
+.gauge-labels { display: grid; grid-template-columns: 30fr 20fr 15fr 35fr; font-size: 11px; color: var(--muted); margin-top: 6px; }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+.dot.groen { background: var(--good); } .dot.oranje { background: var(--warn); } .dot.rood { background: var(--bad); }
+ul.measures { padding-left: 20px; line-height: 1.6; margin: 0; }
+ul.measures li { margin-bottom: 4px; }

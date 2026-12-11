@@ -186,3 +186,13 @@ def test_rebalance_skips_trades_that_cost_too_much(prices):
     r = rebalance(prices, {a: 1.0}, holdings, cash=200, min_trade_eur=0, max_fixed_cost_pct=1.0)
     assert r["orders"] == []
     assert r["cash_after"] >= 0
+
+
+def test_rebalance_never_spends_more_than_available(prices):
+    """Ook als een dure verkoop wegvalt door afronding, moeten de aankopen binnen de cash passen."""
+    cols = list(prices.columns)
+    holdings = {cols[0]: 50, cols[1]: 30}
+    targets = {cols[0]: 0.3, cols[1]: 0.3, cols[2]: 0.2, cols[3]: 0.2}
+    for cash in (0, 100, 5_000):
+        r = rebalance(prices, targets, holdings, cash=cash, min_trade_eur=0)
+        assert r["cash_after"] >= -0.01

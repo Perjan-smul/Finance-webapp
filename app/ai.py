@@ -21,6 +21,14 @@ _FALLBACK_MODELS = {"claude-opus-5-5", "claude-opus-5", "claude-fable-5-2", "cla
 _client: anthropic.Anthropic | None = None
 _lock = threading.Lock()
 _cache: dict[str, tuple[float, object]] = {}
+_last_news: tuple[float, dict] | None = None
+
+
+def last_news_analysis() -> dict | None:
+    """De meest recente AI-nieuwsanalyse, als die nog vers is (zonder nieuwe API-aanroep)."""
+    if _last_news and time.time() - _last_news[0] < config.AI_CACHE_TTL:
+        return _last_news[1]
+    return None
 
 DISCLAIMER_RULES = (
     "Je bent geen vergunninghoudend financieel adviseur. Je geeft informatieve analyses, "
@@ -184,7 +192,10 @@ def analyze_news(news: dict[str, list[dict]], names: dict[str, str]) -> dict:
         data["generated_at"] = time.strftime("%Y-%m-%d %H:%M")
         return data
 
-    return _cached({"news": news}, config.AI_CACHE_TTL, run)
+    global _last_news
+    result = _cached({"news": news}, config.AI_CACHE_TTL, run)
+    _last_news = (time.time(), result)
+    return result
 
 
 def sentiment_scores(analysis: dict) -> dict[str, float]:
@@ -250,3 +261,37 @@ def chat(question: str, history: list[dict], context: dict) -> str:
         messages.pop(0)
     messages.append({"role": "user", "content": question})
     return _call(system, messages, effort="medium")
+
+
+# ---------------------------------------------------------------- crashrisico-advies
+
+CRASH_SYSTEM = (
+    "Je bent een nuchtere risicomanager die een Nederlandse particuliere DEGIRO-belegger helpt "
+    "beslissen of en hoe de portefeuille defensiever moet. Je krijgt een crashrisico-score met indicatoren, "
+    "de huidige en de voorgestelde defensieve portefeuille, de orders, kosten en de bescherming in een crashscenario. "
+    "Schrijf in het Nederlands, in Markdown, max ~450 woorden, met de koppen **Inschatting crashrisico**, "
+    "**Advies**, **Wat het kost en wat het oplevert**, **Wanneer terug naar normaal** en **Kanttekeningen**. "
+    "Wees eerlijk dat crashes zich niet betrouwbaar laten voorspellen, dat te vroeg defensief worden rendement kost, "
+    "en dat verkopen na een forse daling verliezen vastzet. Weeg dat af tegen de horizon van de belegger. "
+    + DISCLAIMER_RULES
+)
+
+
+def explain_crash_advice(risk: dict, advice: dict, profile: dict) -> str:
+    compact = {
+        "profiel": {k: profile[k] for k in ("risk_appetite", "horizon_years", "market_risk_sensitivity")},
+        "crashscore": risk["score"],
+        "niveau": risk["label"],
+        "indicatoren": [{k: i[k] for k in ("name", "value", "score", "status")} for i in risk["indicators"]],
+        "basis": advice["basis"],
+        "voor": advice["before"],
+        "na": advice["after"],
+        "orders": [{k: o[k] for k in ("action", "name", "quantity", "value_eur")} for o in advice["orders"]],
+        "kosten": advice["costs"],
+        "bescherming_in_crash_eur": advice["protection_eur"],
+        "rendement_inleveren_per_jaar_eur": advice["return_giveup_eur_per_year"],
+        "maatregelen": advice["measures"],
+        "terugkeerregels": advice["reentry_rules"],
+    }
+    user = "Geef je advies op basis van deze analyse:\n```json\n" + json.dumps(compact, ensure_ascii=False, indent=1, default=str) + "\n```"
+    return _cached({"crash": compact}, config.AI_CACHE_TTL, lambda: _call(CRASH_SYSTEM, user, effort="medium"))

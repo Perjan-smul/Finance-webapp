@@ -115,3 +115,49 @@ def get_prices(force_refresh: bool = False) -> tuple[pd.DataFrame, str]:
         prices = prices.loc[:, prices.notna().sum() > 60].bfill()
         _cache[key] = (time.time(), prices, source)
         return prices, source
+
+
+# ------------------------------------------------------------------ macro-indicatoren voor crashrisico
+
+MACRO_TICKERS = {
+    "vix": "^VIX",  # verwachte volatiliteit S&P 500 ("angstindex")
+    "us10y": "^TNX",  # 10-jaars Amerikaanse rente (in %)
+    "us3m": "^IRX",  # 3-maands Amerikaanse rente (in %)
+    "hy": "HYG",  # high-yield bedrijfsobligaties
+    "ust": "IEF",  # 7-10 jaars Amerikaanse staatsobligaties
+}
+
+
+def _synthetic_macro(index: pd.DatetimeIndex, seed: int = 11) -> pd.DataFrame:
+    rng = np.random.default_rng(seed)
+    n = len(index)
+    vix = np.clip(17 + np.cumsum(rng.normal(0, 0.6, n)) * 0.3, 10, 45)
+    us10y = 3.0 + np.cumsum(rng.normal(0, 0.03, n))
+    us3m = 2.6 + np.cumsum(rng.normal(0, 0.02, n))
+    hy = 80 * np.exp(np.cumsum(rng.normal(0.0002, 0.004, n)))
+    ust = 95 * np.exp(np.cumsum(rng.normal(0.0001, 0.003, n)))
+    return pd.DataFrame({"vix": vix, "us10y": us10y, "us3m": us3m, "hy": hy, "ust": ust}, index=index)
+
+
+def get_macro(force_refresh: bool = False) -> pd.DataFrame:
+    """Macro-reeksen (kolommen: vix, us10y, us3m, hy, ust). Kan lege kolommen bevatten."""
+    key = "macro"
+    with _lock:
+        hit = _cache.get(key)
+        if hit and not force_refresh and time.time() - hit[0] < config.PRICE_CACHE_TTL:
+            return hit[1]
+    prices, source = get_prices(force_refresh=force_refresh)
+    if source == "demo":
+        macro = _synthetic_macro(prices.index)
+    else:
+        try:
+            raw = _download(list(MACRO_TICKERS.values()), config.PRICE_HISTORY_PERIOD)
+            inv = {v: k for k, v in MACRO_TICKERS.items()}
+            macro = raw.rename(columns=inv)[[k for k in MACRO_TICKERS if k in raw.rename(columns=inv).columns]]
+            macro = macro.ffill()
+        except Exception as exc:
+            log.warning("Macrodata ophalen mislukt (%s); crashrisico zonder macro-indicatoren", exc)
+            macro = pd.DataFrame(index=prices.index)
+    with _lock:
+        _cache[key] = (time.time(), macro, "macro")
+    return macro

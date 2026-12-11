@@ -86,11 +86,12 @@ async function loadStatus() {
 }
 
 function renderRegime(regime) {
-  $("#regime-label").innerHTML = `<span class="${regime.label === "Hoog" ? "neg" : regime.label === "Laag" ? "pos" : ""}">${esc(regime.label)}</span> <span class="muted small">(${(regime.stress * 100).toFixed(0)}/100)</span>`;
+  const cls = { groen: "pos", oranje: "", rood: "neg" }[regime.color] ?? "";
+  $("#regime-label").innerHTML = `<span class="${cls}">${esc(regime.label)}</span> <span class="muted small">(${(regime.stress * 100).toFixed(0)}/100)</span>`;
+  renderCrash(regime);
   $("#regime-detail").textContent = `${regime.benchmark_below_sma200 ? "Index onder" : "Index boven"} 200-daags gemiddelde · vol ${pct(regime.benchmark_volatility, 0)} · ${pct(regime.benchmark_drawdown)} vanaf top`;
-  const names = { trend: "Trend", volatiliteit: "Volatiliteit", drawdown: "Daling v. top", nieuws: "Nieuws (AI)" };
   $("#regime-components").innerHTML = Object.entries(regime.components)
-    .map(([k, v]) => `<div class="bar"><span>${esc(names[k] || k)}</span><div class="track"><div class="fill" style="width:${(v * 100).toFixed(0)}%"></div></div><span class="num">${(v * 100).toFixed(0)}</span></div>`)
+    .map(([k, v]) => `<div class="bar"><span>${esc(k)}</span><div class="track"><div class="fill" style="width:${(v * 100).toFixed(0)}%"></div></div><span class="num">${(v * 100).toFixed(0)}</span></div>`)
     .join("");
 }
 
@@ -355,6 +356,82 @@ function renderAnalysis(a) {
     <table><tr><th>Product</th><th class="num">Sentiment</th><th class="num">Zekerheid</th><th>Toelichting</th></tr>
     ${[...a.instruments].sort((x, y) => y.sentiment - x.sentiment).map((i) => `<tr><td>${esc(names[i.ticker] || i.ticker)}</td><td class="num">${signPct(i.sentiment, 0).replace("%", "")}</td><td class="num">${pct(i.confidence, 0)}</td><td>${esc(i.summary)}</td></tr>`).join("")}</table>`;
 }
+
+// ---------------------------------------------------------------- crashrisico
+function renderCrash(r) {
+  if (!r.indicators) return;
+  $("#crash-needle").style.left = `${Math.min(100, Math.max(0, r.score))}%`;
+  const cls = { groen: "pos", oranje: "", rood: "neg" }[r.color] ?? "";
+  $("#crash-score").innerHTML = `<span class="${cls}">${esc(r.label)}</span> · ${r.score}/100`;
+  $("#crash-warnings").textContent = r.warnings.length ? `Rode signalen: ${r.warnings.join(", ")}` : "Geen rode signalen.";
+  $("#crash-table").innerHTML = `<tr><th>Signaal</th><th>Waarde</th><th class="num">Score</th><th class="num">Gewicht</th><th>Wat zegt het?</th></tr>` +
+    [...r.indicators].sort((a, b) => b.score * b.weight - a.score * a.weight).map((i) => `<tr>
+      <td><span class="dot ${esc(i.status)}"></span><b>${esc(i.name)}</b></td><td>${esc(i.value)}</td>
+      <td class="num">${(i.score * 100).toFixed(0)}</td><td class="num">${(i.weight * 100).toFixed(0)}%</td>
+      <td class="muted small">${esc(i.explanation)}</td></tr>`).join("");
+}
+
+function crashRequest() {
+  return JSON.stringify({ profile: readProfile(), holdings: state.holdings || {}, cash: state.cash || 0 });
+}
+
+$("#crash-advice-btn").addEventListener("click", async (e) => {
+  e.target.disabled = true;
+  const box = $("#crash-advice");
+  box.hidden = false;
+  $("#ca-measures").innerHTML = `<li>${spinner("Advies berekenen…")}</li>`;
+  try {
+    const a = await api("/api/crash/advice", { method: "POST", body: crashRequest() });
+    renderCrash(a.risk);
+    renderCrashAdvice(a);
+  } catch (err) {
+    $("#ca-measures").innerHTML = `<li class="error">${esc(err.message)}</li>`;
+  }
+  e.target.disabled = false;
+});
+
+function renderCrashAdvice(a) {
+  const b = a.before, f = a.after;
+  $("#ca-equity").textContent = `${pct(b.equity, 0)} → ${pct(f.equity, 0)}`;
+  $("#ca-equity-sub").textContent = `losse aandelen ${pct(b.single_stocks, 0)} → ${pct(f.single_stocks, 0)} · basis: ${a.basis}`;
+  $("#ca-crash").innerHTML = `${eur(b.crash_impact_eur)} → ${eur(f.crash_impact_eur)}`;
+  $("#ca-crash-sub").innerHTML = `<span class="pos">${eur(a.protection_eur)} minder verlies</span> op ${eur(a.total_value)}`;
+  $("#ca-costs").textContent = eur(a.costs.total);
+  $("#ca-costs-sub").textContent = `${a.orders.length} orders · orderkosten ${eur(a.costs.fees)} + spread ${eur(a.costs.spread)}`;
+  $("#ca-giveup").textContent = a.return_giveup_eur_per_year === null ? "–" : eur(a.return_giveup_eur_per_year);
+  $("#ca-measures").innerHTML = a.measures.map((m) => `<li>${esc(m)}</li>`).join("");
+  $("#ca-reentry").innerHTML = a.reentry_rules.map((m) => `<li>${esc(m)}</li>`).join("");
+  $("#ca-stops").innerHTML = a.stop_losses.length
+    ? `<tr><th>Aandeel</th><th class="num">Koers €</th><th class="num">Stop-loss €</th><th class="num">Afstand</th></tr>` +
+      a.stop_losses.map((x) => `<tr><td>${esc(x.name)}</td><td class="num">${num(x.price_eur)}</td><td class="num">${num(x.stop_price_eur)}</td><td class="num">−${pct(x.stop_pct, 0)}</td></tr>`).join("")
+    : `<tr><td class="muted">Geen losse aandelen in de defensieve portefeuille.</td></tr>`;
+  const classes = [...new Set([...Object.keys(b.mix), ...Object.keys(f.mix)])];
+  chart("ca-chart", {
+    type: "bar",
+    data: {
+      labels: ["Huidig", "Defensief"],
+      datasets: classes.map((c) => ({ label: CLASS_LABELS[c], data: [+(100 * (b.mix[c] || 0)).toFixed(1), +(100 * (f.mix[c] || 0)).toFixed(1)], backgroundColor: CLASS_COLORS[c] })),
+    },
+    options: { indexAxis: "y", scales: { x: { stacked: true, max: 100, ticks: { callback: (v) => `${v}%` } }, y: { stacked: true } } },
+  });
+  $("#ca-orders").innerHTML = `<tr><th>Actie</th><th>Product</th><th>ISIN</th><th class="num">Aantal</th><th class="num">Bedrag</th><th class="num">Kosten</th><th class="num">Nu</th><th class="num">Doel</th></tr>` +
+    (a.orders.map((o) => `<tr><td><span class="tag ${o.action === "KOOP" ? "up" : "down"}">${esc(o.action)}</span></td><td>${esc(o.name)}</td><td>${esc(o.isin)}</td><td class="num"><b>${o.quantity}</b></td><td class="num">${eur(o.value_eur)}</td><td class="num">${eur(o.costs.total)}</td><td class="num">${pct(o.current_weight)}</td><td class="num">${pct(o.target_weight)}</td></tr>`).join("") ||
+      `<tr><td colspan="8" class="muted">Geen aanpassing nodig.</td></tr>`);
+  $("#ca-orders-sum").textContent = "Voer eerst de verkopen uit, daarna de aankopen, met limietorders. Koersen zijn indicatief.";
+}
+
+$("#crash-explain-btn").addEventListener("click", async (e) => {
+  e.target.disabled = true;
+  $("#crash-explain-card").hidden = false;
+  $("#crash-explain").innerHTML = spinner("Claude beoordeelt het crashrisico en je portefeuille…");
+  try {
+    const r = await api("/api/crash/advice/explain", { method: "POST", body: crashRequest() });
+    $("#crash-explain").innerHTML = md(r.explanation);
+  } catch (err) {
+    $("#crash-explain").innerHTML = `<span class="error">${esc(err.message)}</span>`;
+  }
+  e.target.disabled = false;
+});
 
 // ---------------------------------------------------------------- DEGIRO import & herbalanceren
 $("#csv-file").addEventListener("change", async (e) => {

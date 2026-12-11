@@ -369,13 +369,14 @@ def build_portfolio(
     regime: dict,
     sentiment: dict[str, float] | None = None,
     current_weights: dict[str, float] | None = None,
+    turnover_penalty: float = 0.08,
 ) -> dict:
     universe = load_universe()
     trends = analytics.all_trends(prices)
     s = effective_risk(profile)
     mix = strategic_mix(s)
     tactical, moved = tactical_mix(mix, regime["stress"], profile.market_risk_sensitivity / 100)
-    weights, mu, why = optimize_weights(prices, profile, tactical, trends, sentiment, current_weights)
+    weights, mu, why = optimize_weights(prices, profile, tactical, trends, sentiment, current_weights, turnover_penalty)
 
     tickers = list(weights)
     w = np.array([weights[t] for t in tickers])
@@ -472,7 +473,8 @@ def rebalance(
         if diff > 0:  # bij kopen gaan de kosten van het beschikbare bedrag af
             qty = math.floor((diff - costs.fixed_fee(inst, diff)) / (price * (1 + costs.proportional_fee_pct(inst))))
         else:
-            qty = math.floor(abs(diff) / price)
+            # verkopen: afronden naar het dichtstbijzijnde hele stuk (bij dure stukken anders vaak 0)
+            qty = min(int(round(abs(diff) / price)), int(holdings.get(t, 0)))
         if selling_all:
             qty = int(round(holdings[t]))  # volledige positie verkopen
         if qty == 0:
@@ -492,6 +494,24 @@ def rebalance(
                 "target_weight": round(target_weights.get(t, 0.0), 4),
             }
         )
+    # Aankopen moeten passen binnen cash + opbrengst verkopen (na kosten). Zo niet: de aankopen
+    # met de grootste overschrijding stuk voor stuk verkleinen.
+    def fits() -> float:
+        sells_net = sum(o["value_eur"] - o["costs"]["cash"] for o in orders if o["action"] == "VERKOOP")
+        buys_gross = sum(o["value_eur"] + o["costs"]["cash"] for o in orders if o["action"] == "KOOP")
+        return cash + extra_cash + sells_net - buys_gross
+
+    while fits() < 0:
+        buys_list = [o for o in orders if o["action"] == "KOOP" and o["quantity"] > 0]
+        if not buys_list:
+            break
+        # verklein de koop die (relatief) het verst boven zijn doel uitkomt
+        o = max(buys_list, key=lambda o: (current_values.get(o["ticker"], 0) + o["value_eur"]) / max(total * o["target_weight"], 1))
+        o["quantity"] -= 1
+        o["value_eur"] = round(o["quantity"] * o["price_eur"], 2)
+        o["costs"] = costs.order_cost(universe.get(o["ticker"]), o["value_eur"])
+    orders = [o for o in orders if o["quantity"] > 0]
+
     # Eerst verkopen (vrijmaken van cash), dan kopen
     orders.sort(key=lambda o: (o["action"] != "VERKOOP", -o["value_eur"]))
     sells = sum(o["value_eur"] for o in orders if o["action"] == "VERKOOP")

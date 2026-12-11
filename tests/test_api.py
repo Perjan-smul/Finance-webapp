@@ -102,7 +102,7 @@ def test_ai_news_analysis_flow(monkeypatch):
 
     p = client.post("/api/portfolio", json={"risk_appetite": 50, "use_ai_sentiment": True}).json()
     assert p["used_ai_sentiment"] is True
-    assert "nieuws" in p["regime"]["components"]
+    assert any(i["key"] == "news" for i in p["regime"]["indicators"])
 
 
 def test_ai_refusal_is_reported(monkeypatch):
@@ -117,3 +117,12 @@ def test_ai_refusal_is_reported(monkeypatch):
     r = client.post("/api/ai/chat", json={"question": "Hoe staat de markt ervoor?"})
     assert r.status_code == 503
     assert "geweigerd" in r.json()["detail"]
+
+
+def test_crash_endpoints():
+    r = client.get("/api/crash").json()
+    assert "indicators" in r and 0 <= r["score"] <= 100
+    a = client.post("/api/crash/advice", json={"profile": {"risk_appetite": 70}, "holdings": {"IWDA.AS": 50}, "cash": 100})
+    assert a.status_code == 200
+    assert a.json()["basis"] == "DEGIRO-portefeuille"
+    assert client.post("/api/crash/advice/explain", json={"profile": {"risk_appetite": 70}}).status_code == 503

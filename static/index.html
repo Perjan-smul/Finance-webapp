@@ -22,6 +22,7 @@
 <nav id="tabs">
   <button data-tab="markt" class="active">Markt</button>
   <button data-tab="portefeuille">Portefeuille</button>
+  <button data-tab="crash">Crashrisico</button>
   <button data-tab="trends">Trends</button>
   <button data-tab="nieuws">Nieuws &amp; AI</button>
   <button data-tab="degiro">DEGIRO &amp; herbalanceren</button>
@@ -32,14 +33,14 @@
   <!-- MARKT -->
   <section id="tab-markt" class="tab active">
     <div class="grid3">
-      <div class="card kpi"><h3>Marktrisico</h3><div id="regime-label" class="big">–</div><div id="regime-detail" class="muted"></div></div>
+      <div class="card kpi"><h3>Crashrisico</h3><div id="regime-label" class="big">–</div><div id="regime-detail" class="muted"></div></div>
       <div class="card kpi"><h3>Benchmark (MSCI World)</h3><div id="bench-ret" class="big">–</div><div id="bench-detail" class="muted"></div></div>
       <div class="card kpi"><h3>AI-nieuwssentiment</h3><div id="ai-sent" class="big">–</div><div id="ai-sent-detail" class="muted">Klik op “Analyseer nieuws” op het tabblad Nieuws &amp; AI.</div></div>
     </div>
     <div class="card">
-      <h3>Componenten van de marktstress</h3>
+      <h3>Waarschuwingssignalen</h3>
       <div id="regime-components" class="bars"></div>
-      <p class="muted small">Marktstress combineert de trend van de wereldindex (boven/onder 200-daags gemiddelde), de huidige volatiliteit t.o.v. het verleden, de daling vanaf de top en — als AI aan staat — het risico uit het nieuws. Bij hogere stress schuift de app (afhankelijk van je gevoeligheid) een deel van aandelen naar obligaties, geldmarkt en goud.</p>
+      <p class="muted small">De crashrisico-score combineert trend, volatiliteit, VIX, marktbreedte, correlaties, kredietmarkt, rentecurve en (met AI) het nieuws. Bij een hogere score schuift de app (afhankelijk van je gevoeligheid) een deel van aandelen naar obligaties, geldmarkt en goud. Zie het tabblad <b>Crashrisico</b> voor uitleg en een concreet defensief advies.</p>
     </div>
     <div class="card">
       <h3>Koersontwikkeling afgelopen jaar (geïndexeerd = 100, in EUR)</h3>
@@ -125,6 +126,50 @@
         </div>
       </div>
     </div>
+  </section>
+
+  <!-- CRASHRISICO -->
+  <section id="tab-crash" class="tab">
+    <div class="grid2">
+      <div class="card">
+        <h3>Crashrisico-thermometer</h3>
+        <div class="gauge-wrap">
+          <div class="gauge"><div id="crash-needle" class="needle"></div></div>
+          <div class="gauge-labels"><span>Laag</span><span>Verhoogd</span><span>Hoog</span><span>Zeer hoog</span></div>
+        </div>
+        <div id="crash-score" class="big center">–</div>
+        <div id="crash-warnings" class="muted center"></div>
+      </div>
+      <div class="card">
+        <h3>Defensief advies</h3>
+        <p class="muted">Gebaseerd op je <b>ingelezen DEGIRO-portefeuille</b> (tabblad DEGIRO), of anders op het voorstel bij je profiel (tabblad Portefeuille).</p>
+        <div class="buttons">
+          <button id="crash-advice-btn" class="primary">Maak defensief advies</button>
+          <button id="crash-explain-btn">AI-advies van Claude</button>
+        </div>
+        <p class="muted small">Crashes zijn niet betrouwbaar te voorspellen. Deze score is een risicothermometer: hij helpt je bewust te kiezen, maar te vroeg defensief worden kost ook rendement.</p>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Indicatoren</h3>
+      <table id="crash-table"></table>
+    </div>
+    <div id="crash-advice" hidden>
+      <div class="grid4">
+        <div class="card kpi"><h3>Aandelen</h3><div id="ca-equity" class="big"></div><div id="ca-equity-sub" class="muted"></div></div>
+        <div class="card kpi"><h3>Verlies bij crash (−30%)</h3><div id="ca-crash" class="big"></div><div id="ca-crash-sub" class="muted"></div></div>
+        <div class="card kpi"><h3>Kosten aanpassing</h3><div id="ca-costs" class="big"></div><div id="ca-costs-sub" class="muted"></div></div>
+        <div class="card kpi"><h3>Rendement inleveren</h3><div id="ca-giveup" class="big"></div><div class="muted">verwacht, per jaar zolang je defensief staat</div></div>
+      </div>
+      <div class="card"><h3>Maatregelen</h3><ul id="ca-measures" class="measures"></ul></div>
+      <div class="grid2">
+        <div class="card"><h3>Huidig vs. defensief</h3><canvas id="ca-chart" height="200"></canvas></div>
+        <div class="card"><h3>Wanneer terug naar normaal?</h3><ul id="ca-reentry" class="measures"></ul>
+          <h3 style="margin-top:16px">Indicatieve stop-loss-niveaus</h3><table id="ca-stops"></table></div>
+      </div>
+      <div class="card"><h3>Orders om defensiever te worden</h3><table id="ca-orders"></table><div id="ca-orders-sum" class="muted small"></div></div>
+    </div>
+    <div class="card" id="crash-explain-card" hidden><h3>AI-advies</h3><div id="crash-explain" class="md"></div></div>
   </section>
 
   <!-- TRENDS -->

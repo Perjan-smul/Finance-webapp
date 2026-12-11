@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import ai, analytics, config, market, news
+from . import ai, analytics, config, crash, market, news
 from .degiro_import import parse_portfolio_csv
 from .portfolio import Profile, build_portfolio, rebalance
 from .universe import ASSET_CLASSES, load_universe
@@ -38,9 +38,10 @@ def _news_analysis(required: bool = False) -> dict | None:
         return None
 
 
-def _regime(prices, analysis: dict | None) -> dict:
-    universe = load_universe()
-    return analytics.market_regime(prices, universe.benchmark, analysis["market_risk"] if analysis else None)
+def _regime(prices, analysis: dict | None = None) -> dict:
+    """Crashrisico als centrale risicomaat; gebruikt ook de laatste AI-nieuwsanalyse als die er is."""
+    analysis = analysis or ai.last_news_analysis()
+    return crash.assess(prices, market.get_macro(), analysis["market_risk"] if analysis else None)
 
 
 def _proposal(profile: Profile, current_weights: dict[str, float] | None = None) -> tuple[dict, dict | None]:
@@ -96,7 +97,7 @@ def trends(refresh: bool = False):
     return {
         "as_of": prices.index[-1].strftime("%Y-%m-%d"),
         "data_source": source,
-        "regime": analytics.market_regime(prices, u.benchmark),
+        "regime": _regime(prices),
         "instruments": rows,
         "chart": {"dates": [d.strftime("%Y-%m-%d") for d in last_year.index[::5]], "series": chart},
     }
@@ -198,5 +199,47 @@ def ai_chat(req: ChatRequest):
         context["profiel"] = proposal["profile_label"]
     try:
         return {"answer": ai.chat(req.question, req.history, context)}
+    except ai.AIError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+# ------------------------------------------------------------------ crashrisico
+
+
+@app.get("/api/crash")
+def crash_risk(refresh: bool = False):
+    prices, _ = market.get_prices(force_refresh=refresh)
+    return _regime(prices)
+
+
+class CrashAdviceRequest(BaseModel):
+    profile: Profile
+    holdings: dict[str, float] = Field(default_factory=dict, description="ticker -> aantal (DEGIRO-import); leeg = voorstel")
+    cash: float = 0.0
+
+
+def _crash_advice(req: CrashAdviceRequest) -> tuple[dict, dict]:
+    prices, _ = market.get_prices()
+    analysis = _news_analysis() if req.profile.use_ai_sentiment else ai.last_news_analysis()
+    sentiment = ai.sentiment_scores(analysis) if analysis and req.profile.use_ai_sentiment else None
+    risk = _regime(prices, analysis)
+    holdings = {t: q for t, q in req.holdings.items() if t in prices.columns}
+    result = crash.advice(prices, risk, req.profile, holdings or None, req.cash, sentiment)
+    result["ignored_holdings"] = [t for t in req.holdings if t not in prices.columns]
+    return result, risk
+
+
+@app.post("/api/crash/advice")
+def crash_advice(req: CrashAdviceRequest):
+    result, risk = _crash_advice(req)
+    result["risk"] = risk
+    return result
+
+
+@app.post("/api/crash/advice/explain")
+def crash_advice_explain(req: CrashAdviceRequest):
+    result, risk = _crash_advice(req)
+    try:
+        return {"explanation": ai.explain_crash_advice(risk, result, req.profile.model_dump())}
     except ai.AIError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc

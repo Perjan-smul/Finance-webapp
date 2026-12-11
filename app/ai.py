@@ -213,6 +213,8 @@ EXPLAIN_SYSTEM = (
     "(o.a. limietorders, spreiding van instapmomenten, kernselectie-ETF's controleren). "
     "Benoem ook de kosten: instapkosten, lopende kosten (TER) en hun effect op het netto rendement; "
     "geef aan als posities zo klein zijn dat kosten zwaar wegen. "
+    "Als er een CAPE-waardering is meegegeven, leg dan kort uit wat die betekent voor het verwachte rendement "
+    "op lange termijn (niet als timingsignaal). "
     "Wees kritisch: benoem ook zwaktes van het voorstel. " + DISCLAIMER_RULES
 )
 
@@ -232,6 +234,7 @@ def explain_portfolio(proposal: dict, news_analysis: dict | None) -> str:
         "historisch": {k: v for k, v in proposal["historical"].items() if "history" not in k},
         "stresstests": proposal["stress_tests"],
         "kosten": proposal.get("costs"),
+        "waardering_cape": proposal.get("valuation"),
     }
     if news_analysis:
         compact["nieuwsanalyse"] = {k: news_analysis[k] for k in ("market_summary", "market_risk", "themes")}
@@ -292,6 +295,7 @@ def explain_crash_advice(risk: dict, advice: dict, profile: dict) -> str:
         "rendement_inleveren_per_jaar_eur": advice["return_giveup_eur_per_year"],
         "maatregelen": advice["measures"],
         "terugkeerregels": advice["reentry_rules"],
+        "waardering_cape": risk.get("valuation"),
     }
     user = "Geef je advies op basis van deze analyse:\n```json\n" + json.dumps(compact, ensure_ascii=False, indent=1, default=str) + "\n```"
     return _cached({"crash": compact}, config.AI_CACHE_TTL, lambda: _call(CRASH_SYSTEM, user, effort="medium"))

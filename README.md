@@ -36,6 +36,7 @@ De crashrisico-score combineert bekende waarschuwingssignalen tot één getal va
 | Samenhang (correlatie) tussen aandelen | In crises dalen aandelen samen en beschermt spreiding minder |
 | Kredietmarkt (high-yield vs staatsobligaties) | Kredietbeleggers zijn vaak eerder dan aandelenbeleggers |
 | Rentecurve VS (10 jaar − 3 maanden) | Een omgekeerde curve ging vaak vooraf aan recessies |
+| Waardering S&P 500 (CAPE, Shiller-PE) | Dure markten kunnen dieper vallen; traag signaal, daarom een klein gewicht |
 | Nieuwsrisico (Claude, optioneel) | Wat er in het nieuws speelt |
 
 Niveaus: **Laag** (< 30), **Verhoogd** (30–50), **Hoog** (50–65) en **Zeer hoog** (> 65). Ook bij het gewone portefeuillevoorstel schuift de app al automatisch naar obligaties, geldmarkt en goud bij een hogere score, afhankelijk van je instelling *Reactie op marktrisico*.
@@ -48,6 +49,21 @@ Het **defensieve advies** werkt op je ingelezen DEGIRO-portefeuille, of op het v
 - concrete maatregelen, indicatieve stop-loss-niveaus voor losse aandelen en regels voor de terugkeer naar je normale profiel.
 
 > Crashes zijn niet betrouwbaar te voorspellen. De score is een risicothermometer, geen glazen bol: te vroeg defensief worden kost rendement, en verkopen na een forse daling zet verliezen vast.
+
+### Waardering: CAPE (Shiller-PE)
+
+De **CAPE-ratio** is de koers gedeeld door de gemiddelde, voor inflatie gecorrigeerde winst van de afgelopen 10 jaar. De app haalt de CAPE van de S&P 500 maandelijks op uit de dataset van Robert Shiller ([datasets/s-and-p-500](https://github.com/datasets/s-and-p-500)) en toont op het tabblad Markt:
+
+- de huidige CAPE, het historische percentiel en de mediaan sinds 1950, plus een grafiek;
+- het impliciete rendement over 10 jaar (reëel ≈ 1/CAPE, plus een inflatie-aanname);
+- de *excess CAPE yield*: het CAPE-rendement min de reële rente, als maat voor hoe aantrekkelijk aandelen zijn ten opzichte van obligaties.
+
+De CAPE wordt op twee manieren gebruikt:
+
+1. **Verwacht rendement**: voor aandelen met Amerikaanse blootstelling (VS 100%, wereld 70%) wordt de vaste aanname gemengd met het CAPE-rendement. Het gewicht loopt op met je horizon, tot 60% bij 10 jaar of langer. Een dure markt verlaagt zo het verwachte rendement, en de optimizer schuift binnen aandelen iets naar goedkopere regio's. Uit te zetten met *Waardering (CAPE) meewegen*.
+2. **Crashrisico**: als signaal met een bescheiden gewicht. De CAPE is een slechte timer (markten kunnen jaren duur blijven), maar dure markten vallen vaak dieper.
+
+Voor Europa, Nederland en opkomende markten is geen gratis CAPE-bron. Vul daar desgewenst zelf een actuele waarde in onder `cape_overrides` in [`app/data/valuation.json`](app/data/valuation.json); anders rekent de app voor die regio's zonder waarderingscorrectie.
 
 ### Kosten
 
@@ -117,11 +133,13 @@ app/
   analytics.py      Trendindicatoren, marktregime, risicomaatstaven, stresstests
   costs.py          Kostenmodel: orderkosten, valutakosten, spread, TER
   crash.py          Crashrisico-score en defensief advies
+  valuation.py      CAPE (Shiller-PE): ophalen, kerncijfers, rendementscorrectie
   portfolio.py      Profiel → strategische/tactische mix → optimalisatie → orders / herbalancering
   ai.py             Claude: nieuwsanalyse (structured output), portefeuille-uitleg, vraagbaak
   degiro_import.py  Parser voor de DEGIRO Portefeuille-CSV (NL/EN)
   data/universe.json  Producten (ticker, ISIN, TER, ...)
   data/fees.json      Tarieven (orderkosten per beurs, kernselectie, AutoFX, spreads)
+  data/valuation.json CAPE-instellingen (regio's, handmatige CAPE per regio, inflatie-aanname)
 static/             HTML/CSS/JS-frontend (Chart.js)
 tests/              pytest (offline, zonder AI-kosten)
 ```

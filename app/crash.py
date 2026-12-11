@@ -13,7 +13,7 @@ import math
 import numpy as np
 import pandas as pd
 
-from . import analytics, config, costs
+from . import analytics, config, costs, valuation
 from .portfolio import Profile, build_portfolio, rebalance
 from .universe import load_universe
 
@@ -50,7 +50,12 @@ def level_for(score: float) -> tuple[str, str]:
     return LEVELS[-1][1], LEVELS[-1][2]
 
 
-def assess(prices: pd.DataFrame, macro: pd.DataFrame | None = None, news_risk: float | None = None) -> dict:
+def assess(
+    prices: pd.DataFrame,
+    macro: pd.DataFrame | None = None,
+    news_risk: float | None = None,
+    cape: dict | None = None,
+) -> dict:
     """Bereken de crashrisico-score met per indicator een uitleg.
 
     Het resultaat is ook bruikbaar als 'regime' voor de portefeuilleconstructie (veld 'stress').
@@ -133,19 +138,28 @@ def assess(prices: pd.DataFrame, macro: pd.DataFrame | None = None, news_risk: f
         add("curve", "Rentecurve VS (10j − 3m)", curve_score, 0.05, f"{spread:+.2f}%-punt",
             "Een omgekeerde rentecurve (korte rente hoger dan lange) ging vaak vooraf aan recessies, met 6-24 maanden vertraging.")
 
-    # 11. Nieuws (AI)
+    # 11. Waardering (CAPE): traag signaal, daarom een bescheiden gewicht
+    if cape:
+        pct = cape["percentile_since_1950"]
+        add("valuation", "Waardering S&P 500 (CAPE)", (pct - 0.5) / 0.45, 0.06,
+            f"{cape['cape']:.1f} ({pct:.0%}-percentiel sinds 1950, mediaan {cape['median_since_1950']:.0f})",
+            "Een hoge CAPE zegt weinig over wanneer een daling komt, maar wel dat rendementen over 10 jaar "
+            "waarschijnlijk lager zijn en dat dalingen dieper kunnen uitvallen.")
+
+    # 12. Nieuws (AI)
     if news_risk is not None:
         add("news", "Nieuwsrisico (AI)", news_risk, 0.10, f"{news_risk:.0%}",
             "Claude's inschatting van het risico uit het actuele financiële nieuws.")
 
     total_w = sum(i["weight"] for i in ind)
-    score = sum(i["score"] * i["weight"] for i in ind) / total_w
+    score = round(sum(i["score"] * i["weight"] for i in ind) / total_w, 2)  # label en getoond getal consistent
     label, color = level_for(score)
     red = sorted([i for i in ind if i["status"] == "rood"], key=lambda i: -i["score"] * i["weight"])
 
     return {
         # velden die ook als 'regime' gebruikt worden
         "stress": round(score, 3),
+        "valuation": {k: v for k, v in cape.items() if k != "history"} if cape else None,
         "label": label,
         "color": color,
         "components": {i["name"]: i["score"] for i in ind},
@@ -309,20 +323,23 @@ def advice(
 
 
 def _expected_return(prices: pd.DataFrame, weights: dict[str, float], profile: Profile) -> float | None:
-    """Verwacht langetermijnrendement op basis van de categorie-aannames, na TER.
+    """Verwacht langetermijnrendement op basis van de categorie-aannames en CAPE, na TER.
 
     Bewust zonder momentum/sentiment, zodat 'voor' en 'na' eerlijk vergelijkbaar zijn.
     """
     from .portfolio import PRIOR_RETURN
 
     universe = load_universe()
+    cape = valuation.cape_summary() if profile.use_valuation else None
     total = 0.0
     for t, w in weights.items():
         if t == "__CASH__":
             total += w * 0.0  # cash op de rekening levert bij DEGIRO doorgaans weinig op
             continue
         inst = universe.get(t)
-        total += w * (PRIOR_RETURN[inst.asset_class] - costs.ter(inst))
+        prior = PRIOR_RETURN[inst.asset_class]
+        val = valuation.valuation_adjustment(inst.region, prior, profile.horizon_years, cape) if inst.asset_class == "equity" else 0.0
+        total += w * (prior + val - costs.ter(inst))
     return total
 
 

@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import ai, analytics, config, crash, market, news
+from . import ai, analytics, config, crash, market, news, valuation
 from .degiro_import import parse_portfolio_csv
 from .portfolio import Profile, build_portfolio, rebalance
 from .universe import ASSET_CLASSES, load_universe
@@ -41,7 +41,7 @@ def _news_analysis(required: bool = False) -> dict | None:
 def _regime(prices, analysis: dict | None = None) -> dict:
     """Crashrisico als centrale risicomaat; gebruikt ook de laatste AI-nieuwsanalyse als die er is."""
     analysis = analysis or ai.last_news_analysis()
-    return crash.assess(prices, market.get_macro(), analysis["market_risk"] if analysis else None)
+    return crash.assess(prices, market.get_macro(), analysis["market_risk"] if analysis else None, valuation.cape_summary())
 
 
 def _proposal(profile: Profile, current_weights: dict[str, float] | None = None) -> tuple[dict, dict | None]:
@@ -101,6 +101,14 @@ def trends(refresh: bool = False):
         "instruments": rows,
         "chart": {"dates": [d.strftime("%Y-%m-%d") for d in last_year.index[::5]], "series": chart},
     }
+
+
+@app.get("/api/valuation")
+def get_valuation():
+    summary = valuation.cape_summary()
+    if summary is None:
+        raise HTTPException(503, "CAPE-data niet beschikbaar")
+    return {**summary, "settings": {k: v for k, v in valuation.settings().items() if not k.startswith("_")}}
 
 
 @app.get("/api/news")
@@ -190,6 +198,7 @@ def ai_chat(req: ChatRequest):
             for t in trend_data
         },
         "producten": {i.ticker: f"{i.name} ({i.asset_class}, {i.sector})" for i in u.instruments},
+        "waardering_cape": {k: v for k, v in (valuation.cape_summary() or {}).items() if k != "history"},
     }
     if analysis:
         context["nieuwsanalyse"] = {k: analysis[k] for k in ("market_summary", "market_risk", "themes", "instruments")}

@@ -126,3 +126,10 @@ def test_crash_endpoints():
     assert a.status_code == 200
     assert a.json()["basis"] == "DEGIRO-portefeuille"
     assert client.post("/api/crash/advice/explain", json={"profile": {"risk_appetite": 70}}).status_code == 503
+
+
+def test_valuation_endpoint():
+    r = client.get("/api/valuation")
+    assert r.status_code == 200
+    v = r.json()
+    assert v["cape"] > 0 and v["history"] and "settings" in v

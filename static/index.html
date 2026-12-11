@@ -42,6 +42,17 @@
       <div id="regime-components" class="bars"></div>
       <p class="muted small">De crashrisico-score combineert trend, volatiliteit, VIX, marktbreedte, correlaties, kredietmarkt, rentecurve en (met AI) het nieuws. Bij een hogere score schuift de app (afhankelijk van je gevoeligheid) een deel van aandelen naar obligaties, geldmarkt en goud. Zie het tabblad <b>Crashrisico</b> voor uitleg en een concreet defensief advies.</p>
     </div>
+    <div class="grid2">
+      <div class="card">
+        <h3>Waardering S&amp;P 500 — CAPE (Shiller-PE)</h3>
+        <div class="grid3" id="cape-kpis"><div class="muted">laden…</div></div>
+        <p class="muted small">De CAPE deelt de koers door de gemiddelde, voor inflatie gecorrigeerde winst van de afgelopen 10 jaar. Een hoge CAPE voorspelt niet <i>wanneer</i> een daling komt, maar hangt wel samen met lagere rendementen over de volgende ~10 jaar (vuistregel: reëel rendement ≈ 1/CAPE). De app verlaagt daarom het verwachte rendement van Amerikaanse en wereldwijde aandelen bij een hoge CAPE, zwaarder bij een lange horizon. Bron: dataset van Robert Shiller.</p>
+      </div>
+      <div class="card">
+        <h3>CAPE sinds 1950</h3>
+        <canvas id="cape-chart" height="170"></canvas>
+      </div>
+    </div>
     <div class="card">
       <h3>Koersontwikkeling afgelopen jaar (geïndexeerd = 100, in EUR)</h3>
       <canvas id="market-chart" height="110"></canvas>
@@ -80,6 +91,7 @@
         <label>Max. vaste orderkosten per positie (%)
           <input type="number" name="max_fixed_cost_pct" min="0.1" max="10" step="0.1" value="1">
         </label>
+        <label class="check"><input type="checkbox" name="use_valuation" checked> Waardering (CAPE) meewegen</label>
         <label class="check"><input type="checkbox" name="use_ai_sentiment" checked> AI-nieuwssentiment meewegen</label>
         <div class="buttons">
           <button type="submit" class="primary">Stel portefeuille samen</button>

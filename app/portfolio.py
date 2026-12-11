@@ -16,7 +16,7 @@ import pandas as pd
 from pydantic import BaseModel, Field
 from scipy.optimize import minimize
 
-from . import analytics, config, costs
+from . import analytics, config, costs, valuation
 from .universe import ASSET_CLASSES, load_universe
 
 
@@ -38,6 +38,7 @@ class Profile(BaseModel):
     excluded_tickers: list[str] = Field(default_factory=list)
     amount: float = Field(10_000, ge=0)
     use_ai_sentiment: bool = True
+    use_valuation: bool = Field(True, description="Verwacht rendement bijstellen op basis van de CAPE-ratio")
 
 
 # Ankerpunten voor de strategische mix (defensief, neutraal, offensief)
@@ -157,7 +158,9 @@ def optimize_weights(
     cov = _covariance(returns)
 
     # Verwacht rendement: prior per categorie + momentum (zwaarder voor offensief) + AI-sentiment
+    # + waardering (CAPE) + kosten
     mom_weight = 0.15 + 0.45 * s
+    cape = valuation.cape_summary() if profile.use_valuation else None
     mu, why = np.zeros(n), {}
     for k, inst in enumerate(cands):
         tr = trends[inst.ticker]
@@ -172,7 +175,9 @@ def optimize_weights(
         style_tilt = 0.04 * (s - 0.5) * style_sign if inst.asset_class == "equity" else 0.0
         # Kosten: lopende kosten (TER) + kopen/verkopen (valuta, spread) uitgesmeerd over de horizon
         cost_drag = -(costs.ter(inst) + costs.amortized_trading_cost(inst, profile.horizon_years))
-        mu[k] = prior + mom_weight * mom * 0.15 + trend_adj + 0.03 * senti + stock_haircut + style_tilt + cost_drag
+        # Waardering: een hoge CAPE betekent lagere verwachte langetermijnrendementen
+        val_adj = valuation.valuation_adjustment(inst.region, prior, profile.horizon_years, cape) if inst.asset_class == "equity" else 0.0
+        mu[k] = prior + mom_weight * mom * 0.15 + trend_adj + 0.03 * senti + stock_haircut + style_tilt + cost_drag + val_adj
         why[inst.ticker] = {
             "prior": prior,
             "momentum_bijdrage": mom_weight * mom * 0.15,
@@ -181,6 +186,7 @@ def optimize_weights(
             "losse_aandelen_correctie": stock_haircut,
             "stijl_bijdrage": style_tilt,
             "kosten_bijdrage": cost_drag,
+            "waardering_bijdrage": val_adj,
         }
 
     risk_aversion = 1.5 + 12 * (1 - s) ** 1.5
@@ -439,6 +445,7 @@ def build_portfolio(
         "stress_tests": analytics.stress_tests(prices, weights),
         "orders": orders,
         "used_ai_sentiment": bool(sentiment),
+        "valuation": {k: v for k, v in (valuation.cape_summary() or {}).items() if k != "history"} if profile.use_valuation else None,
     }
 
 

@@ -144,6 +144,32 @@ function renderTrendsTable(rows) {
   render(rows);
 }
 
+async function loadValuation() {
+  try {
+    const v = await api("/api/valuation");
+    const kpi = (label, value, sub) => `<div class="cost-item"><div class="label">${label}</div><div class="value">${value}</div><div class="sub">${sub}</div></div>`;
+    $("#cape-kpis").innerHTML = [
+      kpi("CAPE nu", `<span class="${v.percentile_since_1950 > 0.8 ? "neg" : v.percentile_since_1950 < 0.3 ? "pos" : ""}">${num(v.cape, 1)}</span>`, `${pct(v.percentile_since_1950, 0)}-percentiel sinds 1950 · mediaan ${num(v.median_since_1950, 1)}`),
+      kpi("Impliciet rendement 10 jr", pct(v.expected_nominal_return_10y), `reëel ${pct(v.expected_real_return_10y)} (1/CAPE) + ${pct(v.settings.inflation_assumption, 0)} inflatie`),
+      kpi("Excess CAPE yield", v.excess_cape_yield === null ? "–" : pct(v.excess_cape_yield), "CAPE-rendement min reële rente: hoe aantrekkelijk aandelen zijn t.o.v. obligaties"),
+    ].join("");
+    const median = v.history.map(() => v.median_since_1950);
+    chart("cape-chart", {
+      type: "line",
+      data: {
+        labels: v.history.map((x) => x.date),
+        datasets: [
+          { label: "CAPE", data: v.history.map((x) => x.cape), borderColor: "#4f8cff", pointRadius: 0, borderWidth: 1.8, tension: 0.2 },
+          { label: "Mediaan sinds 1950", data: median, borderColor: "#8b93a7", borderDash: [4, 3], pointRadius: 0, borderWidth: 1.2 },
+        ],
+      },
+      options: { interaction: { mode: "index", intersect: false }, scales: { x: { ticks: { maxTicksLimit: 8 } } } },
+    });
+  } catch (err) {
+    $("#cape-kpis").innerHTML = `<span class="muted">CAPE niet beschikbaar: ${esc(err.message)}</span>`;
+  }
+}
+
 $("#refresh-prices").addEventListener("click", async (e) => {
   e.target.disabled = true;
   try { await loadTrends(true); await loadStatus(); } catch (err) { alert(err.message); }
@@ -167,6 +193,7 @@ function readProfile() {
     max_fixed_cost_pct: +form.max_fixed_cost_pct.value,
     allow_single_stocks: form.allow_single_stocks.checked,
     use_ai_sentiment: form.use_ai_sentiment.checked,
+    use_valuation: form.use_valuation.checked,
     excluded_sectors: [...form.excluded_sectors.selectedOptions].map((o) => o.value),
   };
   localStorage.setItem("profile", JSON.stringify(p));
@@ -185,6 +212,7 @@ function restoreProfile() {
   if (p.max_fixed_cost_pct) form.max_fixed_cost_pct.value = p.max_fixed_cost_pct;
   form.allow_single_stocks.checked = p.allow_single_stocks;
   form.use_ai_sentiment.checked = p.use_ai_sentiment;
+  if (p.use_valuation !== undefined) form.use_valuation.checked = p.use_valuation;
   [...form.excluded_sectors.options].forEach((o) => (o.selected = p.excluded_sectors.includes(o.value)));
   form.risk_appetite.dispatchEvent(new Event("input"));
   form.market_risk_sensitivity.dispatchEvent(new Event("input"));
@@ -214,7 +242,8 @@ function renderProposal(p) {
     ? `Marktrisico ${p.regime.label.toLowerCase()}: ${pct(p.tactical_shift)} uit aandelen geschoven`
     : `Marktrisico ${p.regime.label.toLowerCase()}: geen tactische aanpassing`;
   $("#p-ret").textContent = pct(p.expected.return);
-  $("#p-ret-gross").textContent = `bruto ${pct(p.expected.return_gross)} − kosten ${pct(p.costs.annual_drag, 2)} per jaar`;
+  $("#p-ret-gross").textContent = `bruto ${pct(p.expected.return_gross)} − kosten ${pct(p.costs.annual_drag, 2)} per jaar` +
+    (p.valuation ? ` · incl. CAPE-correctie (CAPE ${num(p.valuation.cape, 1)})` : "");
   $("#p-vol").textContent = pct(p.expected.volatility);
   $("#p-bad").textContent = `Slecht jaar (1 op 20): ${pct(p.expected.bad_year_95)}`;
   $("#p-dd").innerHTML = signPct(p.historical.max_drawdown);
@@ -512,5 +541,6 @@ $("#chat-form").addEventListener("submit", async (e) => {
   const sectors = [...new Set(state.universe.instruments.map((i) => i.sector))].sort();
   $("#sector-select").innerHTML = sectors.map((s) => `<option value="${esc(s)}">${esc(s)}</option>`).join("");
   restoreProfile();
+  loadValuation();
   try { await loadTrends(); } catch (err) { $("#regime-label").innerHTML = `<span class="error">${esc(err.message)}</span>`; }
 })();
